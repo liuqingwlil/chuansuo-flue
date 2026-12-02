@@ -2,50 +2,117 @@ package com.chuansuo.simulation;
 
 import com.chuansuo.model.Coordinate;
 
-/** One owner for coordinates shared by the service, route controls and joystick. */
+/** Advances one position for the service, route controls and joystick. */
 public final class SimulationEngine {
     public enum Mode { FIXED, JOYSTICK, ROUTE }
+
+    public static final class Sample {
+        public final Coordinate position;
+        public final float speed;
+        public final float bearing;
+        public final long elapsedRealtimeMillis;
+
+        private Sample(Coordinate position, float speed, float bearing, long elapsedRealtimeMillis) {
+            this.position = position;
+            this.speed = speed;
+            this.bearing = bearing;
+            this.elapsedRealtimeMillis = elapsedRealtimeMillis;
+        }
+    }
+
     private Coordinate position = new Coordinate(117.027707, 36.667662, 55);
     private Mode mode = Mode.FIXED;
     private RoutePlayer player;
-    private double speed;
-    private float bearing;
+    private long lastMillis;
+    private double joystickSpeed;
+    private double bearing;
 
     public synchronized void setPosition(Coordinate point) {
-        position = point; mode = Mode.FIXED; player = null; speed = 0;
+        stopRoute();
+        position = point;
     }
+
     public synchronized void startRoute(RoutePlayer route) {
-        player = route; mode = Mode.ROUTE; position = route.tick(0);
+        player = route;
+        mode = Mode.ROUTE;
+        joystickSpeed = 0;
+        position = route.tick(0);
+        bearing = route.bearing();
     }
+
+    public synchronized Sample sample(long now) {
+        advance(now);
+        return new Sample(position, speed(), (float) bearing % 360, lastMillis);
+    }
+
     public synchronized Coordinate tick(long now) {
-        if (mode == Mode.ROUTE && player != null) {
-            Coordinate next = player.tick(now);
-            double distance = position.distanceTo(next);
-            if (distance > 0.001) bearing = (float) position.bearingTo(next);
-            position = next;
-        }
+        advance(now);
         return position;
     }
-    public synchronized void move(double metersPerSecond, double eastKm, double northKm, double direction) {
-        if (!Double.isFinite(metersPerSecond) || metersPerSecond < 0 || !Double.isFinite(eastKm)
-                || !Double.isFinite(northKm) || !Double.isFinite(direction)) return;
-        if (Math.abs(eastKm) + Math.abs(northKm) < 1e-12) { if (mode != Mode.ROUTE) speed = 0; return; }
-        mode = Mode.JOYSTICK; player = null;
-        double lat = Math.max(-89.999999, Math.min(89.999999, position.latitude + northKm / 110.574));
-        double lon = position.longitude + eastKm / (111.320 * Math.cos(Math.toRadians(position.latitude)));
-        lon = ((lon + 180) % 360 + 360) % 360 - 180;
-        position = new Coordinate(lon, lat, position.altitude);
-        speed = metersPerSecond; bearing = (float) ((direction % 360 + 360) % 360);
+
+    private void advance(long now) {
+        long currentMillis = Math.max(lastMillis, now);
+        if (player != null) {
+            position = player.tick(currentMillis);
+            bearing = player.bearing();
+        } else if (joystickSpeed > 0 && currentMillis > lastMillis) {
+            double distance = joystickSpeed * ((currentMillis - lastMillis) / 1000.0);
+            position = position.destination(distance, bearing);
+        }
+        lastMillis = currentMillis;
     }
-    public synchronized void pause(long now) { if (player != null) player.pause(now); }
-    public synchronized void resume(long now) { if (player != null) player.resume(now); }
-    public synchronized void setRouteSpeed(double value, long now) { if (player != null) player.setSpeed(value, now); }
-    public synchronized void stopRoute() { player = null; mode = Mode.FIXED; speed = 0; }
+
+    public synchronized void setJoystickInput(boolean continuous, double metersPerSecond,
+                                              double bearingDegrees, long now) {
+        if (!Double.isFinite(metersPerSecond) || metersPerSecond < 0
+                || metersPerSecond > Float.MAX_VALUE || !Double.isFinite(bearingDegrees)) return;
+        if (metersPerSecond == 0 && player != null) return;
+        advance(now);
+        if (metersPerSecond == 0) {
+            joystickSpeed = 0;
+            return;
+        }
+
+        player = null;
+        mode = Mode.JOYSTICK;
+        bearing = (bearingDegrees % 360 + 360) % 360;
+        joystickSpeed = continuous ? metersPerSecond : 0;
+        if (!continuous) {
+            // A direction-button tap moves by one second's distance, then holds that point.
+            position = position.destination(metersPerSecond, bearing);
+        }
+    }
+
+    public synchronized void pause(long now) {
+        if (player == null) return;
+        advance(now);
+        player.pause(lastMillis);
+    }
+
+    public synchronized void resume(long now) {
+        if (player == null) return;
+        advance(now);
+        player.resume(lastMillis);
+    }
+
+    public synchronized void setRouteSpeed(double value, long now) {
+        if (player == null) return;
+        player.setSpeed(value, Math.max(lastMillis, now));
+        advance(now);
+    }
+
+    public synchronized void stopRoute() {
+        player = null;
+        mode = Mode.FIXED;
+        joystickSpeed = 0;
+        bearing = 0;
+    }
+
     public synchronized Coordinate currentPosition() { return position; }
     public synchronized Mode mode() { return mode; }
     public synchronized RoutePlayer route() { return player; }
-    public synchronized float bearing() { return bearing; }
     public synchronized float speed() {
-        return mode == Mode.ROUTE && player != null ? (player.state() == RoutePlayer.State.RUNNING ? (float) player.speed() : 0) : (float) speed;
+        if (player == null) return (float) joystickSpeed;
+        return player.state() == RoutePlayer.State.RUNNING ? (float) player.speed() : 0;
     }
 }

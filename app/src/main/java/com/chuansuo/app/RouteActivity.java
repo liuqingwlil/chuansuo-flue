@@ -22,7 +22,7 @@ import com.chuansuo.model.Coordinate;
 import com.chuansuo.model.LibraryItem;
 import com.chuansuo.service.ServiceGo;
 import com.chuansuo.utils.MapSettings;
-import com.chuansuo.utils.MapUtils;
+import com.chuansuo.utils.MapCoordinates;
 import com.chuansuo.utils.PlaceSearchController;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -72,7 +72,7 @@ public class RouteActivity extends AppCompatActivity {
                 String[] labels = rows.stream().map(row -> row.get("POI_NAME") + "\n" + row.get("POI_ADDRESS")).toArray(String[]::new);
                 new AlertDialog.Builder(RouteActivity.this).setTitle("选择节点").setItems(labels, (d, at) -> {
                     Map<String, Object> row = rows.get(at);
-                    addBaidu(new LatLng(Double.parseDouble(row.get("POI_LATITUDE").toString()), Double.parseDouble(row.get("POI_LONGITUDE").toString())), row.get("POI_NAME").toString());
+                    addMapPoint(new LatLng(Double.parseDouble(row.get("POI_LATITUDE").toString()), Double.parseDouble(row.get("POI_LONGITUDE").toString())), row.get("POI_NAME").toString());
                 }).show();
             }
             @Override public void onError(String text) { message(text); }
@@ -211,8 +211,8 @@ public class RouteActivity extends AppCompatActivity {
             map = mapView.getMap();
             marker = BitmapDescriptorFactory.fromResource(R.drawable.icon_gcoding);
             map.setOnMapClickListener(new BaiduMap.OnMapClickListener() {
-                @Override public void onMapClick(LatLng p) { addBaidu(p, "地图选点"); }
-                @Override public void onMapPoiClick(MapPoi p) { addBaidu(p.getPosition(), p.getName()); }
+                @Override public void onMapClick(LatLng p) { addMapPoint(p, "地图选点"); }
+                @Override public void onMapPoiClick(MapPoi p) { addMapPoint(p.getPosition(), p.getName()); }
             });
         } else {
             TextView hint = ui.text("填写地图 Key 后可在地图上选点。现在可以输入 GPS 坐标或使用收藏地点。", 14, ui.muted, false);
@@ -288,9 +288,10 @@ public class RouteActivity extends AppCompatActivity {
         root.addView(bottom);
     }
     protected boolean shouldShowMap() { return !MapSettings.apiKey(this).isEmpty(); }
-    private void addBaidu(LatLng p, String title) {
-        double[] wgs = MapUtils.bd2wgs(p.longitude, p.latitude);
-        add(new Coordinate(wgs[0], wgs[1], 55, null, lastSegment(), title));
+    private void addMapPoint(LatLng p, String title) {
+        if (p == null) return;
+        Coordinate point = MapCoordinates.fromMap(p, ServiceGo.DEFAULT_ALT);
+        add(new Coordinate(point.longitude, point.latitude, point.altitude, null, lastSegment(), title));
     }
     private int lastSegment() { return item.points.isEmpty() ? 0 : item.points.get(item.points.size() - 1).segment; }
     private void add(Coordinate p) {
@@ -447,14 +448,17 @@ public class RouteActivity extends AppCompatActivity {
             map.clear(); List<LatLng> segment = new ArrayList<>(); int previous = -1;
             int index = 0, markerStep = Math.max(1, (item.points.size() + 199) / 200);
             for (Coordinate p : item.points) {
-                double[] bd = MapUtils.wgs2bd09(p.longitude, p.latitude); LatLng point = new LatLng(bd[1], bd[0]);
+                LatLng point = MapCoordinates.toMap(p);
                 if (index % markerStep == 0 || index == item.points.size() - 1) map.addOverlay(new MarkerOptions().position(point).icon(marker));
                 index++;
                 if (p.segment != previous) { drawLine(segment); segment.clear(); previous = p.segment; }
                 if (segment.isEmpty() || !point.equals(segment.get(segment.size() - 1))) segment.add(point);
             }
             drawLine(segment);
-            if (!item.points.isEmpty()) { Coordinate p = item.points.get(0); double[] bd = MapUtils.wgs2bd09(p.longitude, p.latitude); map.setMapStatus(MapStatusUpdateFactory.newLatLngZoom(new LatLng(bd[1], bd[0]), 15)); }
+            if (!item.points.isEmpty()) {
+                LatLng first = MapCoordinates.toMap(item.points.get(0));
+                map.setMapStatus(MapStatusUpdateFactory.newLatLngZoom(first, 15));
+            }
         }
     }
     private void updateSummary() {
@@ -518,7 +522,7 @@ public class RouteActivity extends AppCompatActivity {
         TextView description = ui.text(label, 14, ui.muted, true);
         description.setLabelFor(id);
         ui.add(root, description, 8);
-        EditText field = field(root, label, Double.toString(value));
+        EditText field = field(root, label, MapCoordinates.formatInput(value));
         field.setId(id);
         field.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL | InputType.TYPE_NUMBER_FLAG_SIGNED);
         return field;

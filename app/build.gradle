@@ -26,8 +26,8 @@ android {
         minSdkVersion 27
         //noinspection ExpiredTargetSdkVersion
         targetSdkVersion 32
-        versionCode 1132
-        versionName '1.0.0'
+        versionCode 1133
+        versionName '1.0.1'
         resValue 'string', 'app_name', '穿梭'
         ['MAPS_API_KEY', 'GITHUB_REPOSITORY'].each { key ->
             buildConfigField 'String', key, groovy.json.JsonOutput.toJson(configValue(key))

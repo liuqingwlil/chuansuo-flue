@@ -2,6 +2,8 @@ package com.chuansuo.model;
 
 /** Immutable WGS84 point. Longitude always precedes latitude. */
 public final class Coordinate {
+    private static final double EARTH_RADIUS_METERS = 6371008.8;
+
     public final double longitude;
     public final double latitude;
     public final double altitude;
@@ -33,7 +35,7 @@ public final class Coordinate {
         double dlat = b - a, dlon = Math.toRadians(other.longitude - longitude);
         double h = Math.pow(Math.sin(dlat / 2), 2)
                 + Math.cos(a) * Math.cos(b) * Math.pow(Math.sin(dlon / 2), 2);
-        return 6371008.8 * 2 * Math.asin(Math.sqrt(Math.min(1, h)));
+        return EARTH_RADIUS_METERS * 2 * Math.asin(Math.sqrt(Math.min(1, h)));
     }
 
     public double bearingTo(Coordinate other) {
@@ -43,11 +45,26 @@ public final class Coordinate {
                 Math.cos(a) * Math.sin(b) - Math.sin(a) * Math.cos(b) * Math.cos(d))) + 360) % 360;
     }
 
+    public Coordinate destination(double distanceMeters, double bearingDegrees) {
+        if (distanceMeters == 0) return this;
+        double angle = distanceMeters / EARTH_RADIUS_METERS;
+        double bearing = Math.toRadians(bearingDegrees);
+        double startLatitude = Math.toRadians(latitude);
+        double north = Math.sin(angle) * Math.cos(bearing);
+        double east = Math.sin(angle) * Math.sin(bearing);
+        double x = Math.cos(startLatitude) * Math.cos(angle) - Math.sin(startLatitude) * north;
+        double z = Math.sin(startLatitude) * Math.cos(angle) + Math.cos(startLatitude) * north;
+        double endLatitude = Math.atan2(z, Math.hypot(x, east));
+        double longitudeDelta = Math.atan2(east, x);
+        double endLongitude = ((longitude + Math.toDegrees(longitudeDelta) + 540) % 360) - 180;
+        return new Coordinate(endLongitude, Math.toDegrees(endLatitude), altitude);
+    }
+
     public Coordinate interpolate(Coordinate other, double fraction) {
         double f = Math.max(0, Math.min(1, fraction));
         double a = Math.toRadians(latitude), b = Math.toRadians(other.latitude);
         double x = Math.toRadians(longitude), y = Math.toRadians(other.longitude);
-        double angle = distanceTo(other) / 6371008.8;
+        double angle = distanceTo(other) / EARTH_RADIUS_METERS;
         double p = 1 - f, q = f;
         if (angle > 1e-9 && Math.abs(Math.sin(angle)) > 1e-9) {
             p = Math.sin((1 - f) * angle) / Math.sin(angle);

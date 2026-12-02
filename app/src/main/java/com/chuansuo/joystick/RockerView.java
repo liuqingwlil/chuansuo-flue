@@ -43,6 +43,7 @@ public class RockerView extends View {
     private Bitmap mRockerBitmap = null;
     private boolean isAuto = false;
     private boolean isClick = false;
+    private int activePointerId = -1;
 
     private RockerViewClickListener mListener;
     private final Context mContext;
@@ -157,30 +158,39 @@ public class RockerView extends View {
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
-        switch (event.getAction()) {
+        switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
-                /* 如果初始点击位置 不再内圆中,返回 false 将不再继续处理后续事件 */
-                if (event.getX() < innerCenterX - innerCircleRadius || event.getX() > innerCenterX + innerCircleRadius
-                || event.getY() < innerCenterY - innerCircleRadius || event.getY() > innerCenterY + innerCircleRadius)
-                {
-                    return true;
-                }
-                isClick = true;
-                break;
+                activePointerId = event.getPointerId(0);
+                isClick = Math.hypot(event.getX() - innerCenterX, event.getY() - innerCenterY)
+                        <= innerCircleRadius;
+                return true;
             case MotionEvent.ACTION_MOVE:
-                moveToPosition(event.getX(), event.getY());
+                int index = event.findPointerIndex(activePointerId);
+                if (index >= 0) {
+                    moveToPosition(event.getX(index), event.getY(index));
+                    isClick = false;
+                }
+                break;
+            case MotionEvent.ACTION_POINTER_DOWN:
                 isClick = false;
                 break;
+            case MotionEvent.ACTION_POINTER_UP:
             case MotionEvent.ACTION_UP:
+                if (event.getPointerId(event.getActionIndex()) != activePointerId) break;
+                activePointerId = -1;
                 if (isClick) {
                     isClick = false;
                     toggleLockCtrl();
                     invalidate();
+                    performClick();
                 }
-                if (!isAuto) {
-                    moveToPosition(viewCenterX, viewCenterY);
-                }
-                performClick();
+                if (!isAuto) moveToPosition(viewCenterX, viewCenterY);
+                break;
+            case MotionEvent.ACTION_CANCEL:
+                if (activePointerId < 0) break;
+                activePointerId = -1;
+                isClick = false;
+                moveToPosition(viewCenterX, viewCenterY);
                 break;
         }
 
@@ -188,30 +198,34 @@ public class RockerView extends View {
     }
 
     private void moveToPosition(float x, float y) {
-        float distance = (float) Math.sqrt(Math.pow(x-viewCenterX, 2) + Math.pow(y-viewCenterY, 2)); //触摸点与view中心距离
+        double travelRadius = outerCircleRadius - innerCircleRadius;
+        if (travelRadius <= 0) return;
+        double east = x - viewCenterX;
+        double north = viewCenterY - y;
+        double distance = Math.hypot(east, north);
+        double scale = distance > travelRadius ? travelRadius / distance : 1;
+        setHandlePosition((float) (viewCenterX + east * scale), (float) (viewCenterY - north * scale));
+        double angle = Math.toDegrees(Math.atan2(north, east));
+        if (mListener != null) mListener.clickAngleInfo(true, angle, Math.min(1, distance / travelRadius));
+    }
 
-        if (distance < outerCircleRadius-innerCircleRadius) {
-            //在自由域之内，触摸点实时作为内圆圆心
-            innerCenterX = x;
-            innerCenterY = y;
-        } else {
-            //在自由域之外，内圆圆心在触摸点与外圆圆心的线段上
-            int innerDistance = outerCircleRadius-innerCircleRadius;  //内圆圆心到中心点距离
-            //相似三角形的性质，两个相似三角形各边比例相等得到等式
-            innerCenterX = (x-viewCenterX)*innerDistance/distance + viewCenterX;
-            innerCenterY = (y-viewCenterY)*innerDistance/distance + viewCenterY;
-        }
+    void resetPosition() {
+        activePointerId = -1;
+        isClick = false;
+        setHandlePosition(viewCenterX, viewCenterY);
+    }
 
-        dstRect = new Rect(
+    private void setHandlePosition(float x, float y) {
+        innerCenterX = x;
+        innerCenterY = y;
+        if (dstRect == null) return;
+        dstRect.set(
                 (int) (innerCenterX - mRockerBitmap.getWidth()),
                 (int) (innerCenterY - mRockerBitmap.getHeight()),
                 (int) (innerCenterX + mRockerBitmap.getWidth()),
                 (int) (innerCenterY + mRockerBitmap.getHeight()));
 
         invalidate();
-        double angle = Math.toDegrees(Math.atan2((innerCenterX - viewCenterX), (innerCenterY-viewCenterY))) - 90;
-        double r = Math.sqrt(Math.pow(innerCenterX - viewCenterX, 2) + Math.pow(innerCenterY-viewCenterY, 2)) / (outerCircleRadius-innerCircleRadius);
-        mListener.clickAngleInfo(true, angle, r);
     }
 
     private static Bitmap getBitmap(VectorDrawable vectorDrawable) {

@@ -14,6 +14,7 @@ public final class RoutePlayer {
     private double speed;
     private double traveled;
     private long lastMillis;
+    private double bearing;
     private State state = State.RUNNING;
 
     public RoutePlayer(List<Coordinate> source, double speed, boolean loop, long now) {
@@ -44,9 +45,12 @@ public final class RoutePlayer {
         if (traveled >= total) return points.get(points.size() - 1);
         for (int i = 1; i < points.size(); i++) {
             if (cumulative[i] > traveled) {
-                double distance = cumulative[i] - cumulative[i - 1];
-                return points.get(i - 1).interpolate(points.get(i),
-                        (traveled - cumulative[i - 1]) / distance);
+                Coordinate start = points.get(i - 1);
+                Coordinate end = points.get(i);
+                double fraction = (traveled - cumulative[i - 1]) / (cumulative[i] - cumulative[i - 1]);
+                Coordinate position = fraction == 0 ? start : start.interpolate(end, fraction);
+                bearing = position.bearingTo(end);
+                return position;
             }
         }
         return points.get(points.size() - 1);
@@ -60,6 +64,7 @@ public final class RoutePlayer {
         speed = value;
     }
     public synchronized double progress() { return traveled / total; }
+    synchronized double bearing() { return bearing; }
     public synchronized State state() { return state; }
     public synchronized double speed() { return speed; }
     public double lengthMeters() { return total; }

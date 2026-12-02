@@ -1,6 +1,9 @@
 package com.chuansuo.utils;
 
 import android.content.Context;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.os.Handler;
 import android.os.Looper;
 
@@ -60,6 +63,13 @@ public final class PlaceSearchController {
         final int requestId = generation;
         handler.postDelayed(() -> {
             if (!isCurrent(requestId)) return;
+            ConnectivityManager connectivity = context.getSystemService(ConnectivityManager.class);
+            Network network = connectivity == null ? null : connectivity.getActiveNetwork();
+            NetworkCapabilities capabilities = network == null ? null : connectivity.getNetworkCapabilities(network);
+            if (capabilities == null || !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                fail(requestId, context.getString(R.string.search_network_error));
+                return;
+            }
             String key = MapSettings.apiKey(context);
             if (key == null || key.trim().isEmpty()) {
                 fail(requestId, context.getString(R.string.search_key_missing));

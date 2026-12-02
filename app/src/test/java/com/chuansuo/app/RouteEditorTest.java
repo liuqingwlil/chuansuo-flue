@@ -7,6 +7,7 @@ import android.os.Looper;
 import android.widget.EditText;
 import androidx.appcompat.app.AlertDialog;
 import com.chuansuo.database.LibraryRepository;
+import com.chuansuo.model.LibraryItem;
 import org.junit.*;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
@@ -30,11 +31,18 @@ public class RouteEditorTest {
                 .edit().putString("setting_map_key", "configured-key-for-editor-test").commit();
     }
     @Test public void coordinateEditorSavesPlaceToRepository() {
-        Intent intent = RouteActivity.newPlace(RuntimeEnvironment.getApplication(), "原地点", 116, 39, 55);
+        double longitude = -1.23456789e-11;
+        double latitude = 39.908987654321;
+        Intent intent = RouteActivity.newPlace(RuntimeEnvironment.getApplication(), "原地点", longitude, latitude, 55);
         try (ActivityController<EditorWithoutNativeMap> c = Robolectric.buildActivity(EditorWithoutNativeMap.class, intent).setup()) {
             RouteActivity a = c.get(); ((EditText) a.findViewById(R.id.route_name)).setText("测试收藏");
             a.findViewById(R.id.route_save).performClick();
-            try (LibraryRepository db = new LibraryRepository(a)) { assertEquals("测试收藏", db.list(false, -1, "").get(0).name); }
+            try (LibraryRepository db = new LibraryRepository(a)) {
+                LibraryItem saved = db.list(false, -1, "").get(0);
+                assertEquals("测试收藏", saved.name);
+                assertEquals(longitude, saved.points.get(0).longitude, 0);
+                assertEquals(latitude, saved.points.get(0).latitude, 0);
+            }
         }
     }
     @Test public void invalidCoordinateDoesNotCloseInputDialogOrAddNode() {
