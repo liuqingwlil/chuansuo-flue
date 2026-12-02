@@ -25,7 +25,6 @@ import android.os.Bundle;
 import android.os.IBinder;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.SystemClock;
 import android.provider.Settings;
 import android.text.TextUtils;
 import android.view.Gravity;
@@ -43,6 +42,7 @@ import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ProgressBar;
 import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.widget.SimpleAdapter;
 import android.widget.TextView;
 
@@ -103,7 +103,7 @@ import com.chuansuo.database.DataBaseHistoryLocation;
 import com.chuansuo.database.DataBaseHistorySearch;
 import com.chuansuo.utils.ShareUtils;
 import com.chuansuo.utils.GoUtils;
-import com.chuansuo.utils.MapUtils;
+import com.chuansuo.utils.MapCoordinates;
 import com.chuansuo.utils.MapSettings;
 
 import com.elvishew.xlog.XLog;
@@ -116,6 +116,7 @@ import okhttp3.Response;
 import okhttp3.ResponseBody;
 
 public class MainActivity extends BaseActivity implements SensorEventListener {
+    private static final int LOCATION_PERMISSION_REQUEST = 93;
     /* 对外 */
     public static final String LAT_MSG_ID = "LAT_VALUE";
     public static final String LNG_MSG_ID = "LNG_VALUE";
@@ -136,6 +137,7 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
     private MapView mMapView;
     private static BaiduMap mBaiduMap = null;
     private static LatLng mMarkLatLngMap;
+    private static Coordinate mMarkWgs;
     private static String mMarkName;
     private static String mMarkAddress;
     private GeoCoder mGeoCoder;
@@ -149,6 +151,10 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
     private final float[] mDirectionValues = new float[3];//模拟方向传感器的数据（原始数据为弧度）
     /************** 定位 *****************/
     private LocationClient mLocClient = null;
+    private Coordinate mCurrentWgs;
+    private boolean deviceLocationActive;
+    private boolean centerOnNextLocation;
+    private int deviceLocationStatus;
     private double mCurrentLat = 0.0;       // 当前位置的百度纬度
     private double mCurrentLon = 0.0;       // 当前位置的百度经度
     private float mCurrentDirection = 0.0f;
@@ -167,13 +173,25 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
     private TextView mPointName;
     private TextView mPointAddress;
     private ProgressBar mRouteProgress;
-    private Boolean renderedRunning;
-    private boolean renderedPending;
+    private Boolean renderedStoppable;
     private TextView mPointGps;
     private TextView mPointBaidu;
     private boolean hasCurrentLocation;
     private boolean satelliteMap;
-    private long startPendingUntil;
+    private PendingLocation pendingLocation;
+    private static final class PendingLocation {
+        private final long requestId;
+        private final Coordinate point;
+        private final LatLng mapPoint;
+        private final String name;
+
+        private PendingLocation(long requestId, Coordinate point, LatLng mapPoint, String name) {
+            this.requestId = requestId;
+            this.point = point;
+            this.mapPoint = mapPoint;
+            this.name = name;
+        }
+    }
     private final Handler simulationUi = new Handler(Looper.getMainLooper());
     private final Runnable refreshSimulation = new Runnable() {
         @Override public void run() {
@@ -231,8 +249,6 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
 
         initMap();
 
-        initMapLocation();
-
         initMapButton();
         initSimulationDock();
 
@@ -260,6 +276,10 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
     protected void onPause() {
         XLog.i("MainActivity: onPause");
         simulationUi.removeCallbacks(refreshSimulation);
+        if (deviceLocationActive) {
+            deviceLocationActive = false;
+            mLocClient.stop();
+        }
         mMapView.onPause();
         if (mSensorManager != null) mSensorManager.unregisterListener(this);
         super.onPause();
@@ -269,6 +289,7 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
     protected void onResume() {
         XLog.i("MainActivity: onResume");
         mMapView.onResume();
+        startDeviceLocation();
         if (mSensorManager != null) {
             if (mSensorAccelerometer != null) {
                 mSensorManager.registerListener(this, mSensorAccelerometer, SensorManager.SENSOR_DELAY_UI);
@@ -481,9 +502,8 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
                 startActivity(new Intent(this, LibraryActivity.class));
             } else if (id == R.id.nav_route) {
                 Intent editor = new Intent(this, RouteActivity.class).putExtra("route", true);
-                if (mMarkLatLngMap != null) {
-                    double[] point = MapUtils.bd2wgs(mMarkLatLngMap.longitude, mMarkLatLngMap.latitude);
-                    editor.putExtra("lng", point[0]).putExtra("lat", point[1]);
+                if (mMarkWgs != null) {
+                    editor.putExtra("lng", mMarkWgs.longitude).putExtra("lat", mMarkWgs.latitude);
                 }
                 startActivity(editor);
             } else if (id == R.id.nav_history) {
@@ -562,7 +582,7 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
              */
             @Override
             public void onMapClick(LatLng point) {
-                mMarkLatLngMap = point;
+                selectMapPoint(point);
                 mMarkName = null;
                 mMarkAddress = null;
                 markMap();
@@ -572,7 +592,8 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
              */
             @Override
             public void onMapPoiClick(MapPoi poi) {
-                mMarkLatLngMap = poi.getPosition();
+                if (poi.getPosition() == null) return;
+                selectMapPoint(poi.getPosition());
                 mMarkName = poi.getName();
                 mMarkAddress = null;
                 markMap();
@@ -584,7 +605,7 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
              */
             @Override
             public void onMapLongClick(LatLng point) {
-                mMarkLatLngMap = point;
+                selectMapPoint(point);
                 mMarkName = null;
                 mMarkAddress = null;
                 markMap();
@@ -637,71 +658,131 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
         }
     }
 
-    //开启地图的定位图层
-    private void initMapLocation() {
-        try {
-            // 定位初始化
-            mLocClient = new LocationClient(this);
-            mLocClient.registerLocationListener(new BDAbstractLocationListener() {
-                @Override
-                public void onReceiveLocation(BDLocation bdLocation) {
-                    if (bdLocation == null || mMapView == null) {// mapview 销毁后不在处理新接收的位置
-                        return;
-                    }
+    private boolean hasDeviceLocationPermission() {
+        return checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                || checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+    }
 
-                    mCurrentCity = bdLocation.getCity();
-                    hasCurrentLocation = true;
-                    mCurrentLat = bdLocation.getLatitude();
-                    mCurrentLon = bdLocation.getLongitude();
-                    MyLocationData locData = new MyLocationData.Builder()
-                            .accuracy(bdLocation.getRadius())
-                            .direction(mCurrentDirection)// 此处设置开发者获取到的方向信息，顺时针0-360
-                            .latitude(bdLocation.getLatitude())
-                            .longitude(bdLocation.getLongitude()).build();
-                    mBaiduMap.setMyLocationData(locData);
-                    MyLocationConfiguration configuration = new MyLocationConfiguration(MyLocationConfiguration.LocationMode.NORMAL, true, null);
-                    mBaiduMap.setMyLocationConfiguration(configuration);
+    private void requestDeviceLocationPermission() {
+        requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION}, LOCATION_PERMISSION_REQUEST);
+    }
 
-                    /* 如果出现错误，则需要重新请求位置 */
-                    int err = bdLocation.getLocType();
-                    if (err == BDLocation.TypeCriteriaException || err == BDLocation.TypeNetWorkException) {
-                        mLocClient.requestLocation();   /* 请求位置 */
-                    } else {
-                        if (isFirstLoc) {
-                            isFirstLoc = false;
-                            // 这里记录百度地图返回的位置
-                            LatLng current = new LatLng(bdLocation.getLatitude(), bdLocation.getLongitude());
-                            MapStatus.Builder builder = new MapStatus.Builder();
-                            builder.target(current).zoom(18.0f);
-                            mBaiduMap.animateMapStatus(MapStatusUpdateFactory.newMapStatus(builder.build()));
-
-                            XLog.i("Initial Baidu location received");
-                        }
-                    }
-                }
-                /**
-                 * 错误的状态码
-                 * <a><a href="http://lbsyun.baidu.com/index.php?title=android-locsdk/guide/addition-func/error-code">...</a></a>
-                 * <p>
-                 * 回调定位诊断信息，开发者可以根据相关信息解决定位遇到的一些问题
-                 *
-                 * @param locType      当前定位类型
-                 * @param diagnosticType  诊断类型（1~9）
-                 * @param diagnosticMessage 具体的诊断信息释义
-                 */
-                @Override
-                public void onLocDiagnosticMessage(int locType, int diagnosticType, String diagnosticMessage) {
-                    XLog.w("Baidu location diagnostic: " + locType + "-" + diagnosticType);
-                }
-            });
-            LocationClientOption locationOption = getLocationClientOption();
-            //需将配置好的LocationClientOption对象，通过setLocOption方法传递给LocationClient对象使用
-            mLocClient.setLocOption(locationOption);
-            //开始定位
-            mLocClient.start();
-        } catch (Exception e) {
-            XLog.e("ERROR: initMapLocation");
+    @Override
+    public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions,
+                                           @NonNull int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != LOCATION_PERMISSION_REQUEST) return;
+        if (hasDeviceLocationPermission()) {
+            startDeviceLocation();
+        } else {
+            centerOnNextLocation = false;
+            GoUtils.DisplayToast(this, getString(R.string.app_error_permission));
         }
+    }
+
+    private void locateDevice() {
+        if (!hasDeviceLocationPermission()) {
+            centerOnNextLocation = true;
+            requestDeviceLocationPermission();
+            return;
+        }
+        if (!GoUtils.isLocationEnabled(this)) {
+            GoUtils.showEnableGpsDialog(this);
+            return;
+        }
+        if (hasCurrentLocation && deviceLocationStatus == 0) {
+            resetMap();
+            return;
+        }
+        centerOnNextLocation = true;
+        deviceLocationStatus = R.string.map_device_location_waiting;
+        if (deviceLocationActive) mLocClient.requestLocation();
+        else startDeviceLocation();
+        updateSimulationDock();
+    }
+
+    private void startDeviceLocation() {
+        if (deviceLocationActive || !hasDeviceLocationPermission() || !GoUtils.isLocationEnabled(this)) return;
+        try {
+            if (mLocClient == null) {
+                mLocClient = new LocationClient(this);
+                mLocClient.registerLocationListener(new BDAbstractLocationListener() {
+                    @Override
+                    public void onReceiveLocation(BDLocation location) {
+                        runOnUiThread(() -> updateDeviceLocation(location));
+                    }
+
+                    @Override
+                    public void onLocDiagnosticMessage(int locType, int diagnosticType, String message) {
+                        XLog.w("Baidu location diagnostic: " + locType + "-" + diagnosticType);
+                    }
+                });
+                mLocClient.setLocOption(getLocationClientOption());
+            }
+            deviceLocationActive = true;
+            mLocClient.start();
+        } catch (Exception error) {
+            deviceLocationActive = false;
+            mLocClient = null;
+            deviceLocationStatus = R.string.map_device_location_failed;
+            XLog.w("Baidu location startup failed: " + error.getClass().getSimpleName());
+        }
+    }
+
+    private void updateDeviceLocation(BDLocation location) {
+        if (!deviceLocationActive || mMapView == null) return;
+        int type = location == null ? BDLocation.TypeNone : location.getLocType();
+        switch (type) {
+            case BDLocation.TypeGnssLocation:
+            case BDLocation.TypeNetWorkLocation:
+            case BDLocation.TypeCoarseLocation:
+            case BDLocation.TypeOffLineLocation:
+            case BDLocation.TypeCacheLocation:
+            case BDLocation.TYPE_HD_LOCATION:
+            case BDLocation.TYPE_BMS_HD_LOCATION:
+            case BDLocation.TYPE_LANE_HD_LOCATION:
+                break;
+            case BDLocation.TypeServerCheckKeyError:
+            case BDLocation.TypeServerCheckFlowError:
+                deviceLocationStatus = R.string.map_device_location_key_error;
+                updateSimulationDock();
+                return;
+            default:
+                deviceLocationStatus = R.string.map_device_location_failed;
+                updateSimulationDock();
+                return;
+        }
+        Coordinate current;
+        try {
+            current = MapCoordinates.fromLocation(location.getLongitude(), location.getLatitude(),
+                    location.getCoorType(), location.getLocationWhere(), 0);
+        } catch (IllegalArgumentException error) {
+            deviceLocationStatus = R.string.map_device_location_failed;
+            updateSimulationDock();
+            return;
+        }
+
+        LatLng mapPoint = MapCoordinates.toMap(current);
+        deviceLocationStatus = type == BDLocation.TypeCacheLocation ? R.string.map_last_device_location : 0;
+        mCurrentCity = location.getCity();
+        hasCurrentLocation = true;
+        mCurrentWgs = current;
+        mCurrentLat = mapPoint.latitude;
+        mCurrentLon = mapPoint.longitude;
+        MyLocationData.Builder display = new MyLocationData.Builder()
+                .direction(mCurrentDirection)
+                .latitude(mCurrentLat)
+                .longitude(mCurrentLon);
+        float radius = location.getRadius();
+        if (location.hasRadius() && Float.isFinite(radius) && radius > 0) display.accuracy(radius);
+        mBaiduMap.setMyLocationData(display.build());
+        mBaiduMap.setMyLocationConfiguration(new MyLocationConfiguration(
+                MyLocationConfiguration.LocationMode.NORMAL, true, null));
+        if (centerOnNextLocation || (isFirstLoc && mMarkWgs == null)) resetMap();
+        centerOnNextLocation = false;
+        isFirstLoc = false;
+        updateSimulationDock();
     }
 
     @NonNull
@@ -747,7 +828,7 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
             });
             choices.show();
         });
-        findViewById(R.id.cur_position).setOnClickListener(v -> resetMap());
+        findViewById(R.id.cur_position).setOnClickListener(v -> locateDevice());
         findViewById(R.id.zoom_in).setOnClickListener(v -> mBaiduMap.animateMapStatus(MapStatusUpdateFactory.zoomIn()));
         findViewById(R.id.zoom_out).setOnClickListener(v -> mBaiduMap.animateMapStatus(MapStatusUpdateFactory.zoomOut()));
         findViewById(R.id.input_pos).setOnClickListener(v -> showCoordinateInput());
@@ -772,9 +853,11 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
         RadioButton baidu = content.findViewById(R.id.pos_type_bd);
         Button confirm = content.findViewById(R.id.input_position_ok);
         Button cancel = content.findViewById(R.id.input_position_cancel);
-        if (mMarkLatLngMap != null) {
-            longitude.setText(String.format(Locale.ROOT, "%.6f", mMarkLatLngMap.longitude));
-            latitude.setText(String.format(Locale.ROOT, "%.6f", mMarkLatLngMap.latitude));
+        RadioGroup format = content.findViewById(R.id.map_coordinate_format);
+        format.check(R.id.pos_type_gps);
+        if (mMarkWgs != null) {
+            longitude.setText(MapCoordinates.formatInput(mMarkWgs.longitude));
+            latitude.setText(MapCoordinates.formatInput(mMarkWgs.latitude));
         }
         BottomSheetDialog dialog = showMapSheet(content);
         confirm.setOnClickListener(v -> {
@@ -801,16 +884,19 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
                 latitude.setError(getString(R.string.app_error_latitude));
                 return;
             }
-            if (baidu.isChecked()) {
-                mMarkLatLngMap = new LatLng(lat, lng);
-            } else {
-                double[] bd = MapUtils.wgs2bd09(lng, lat);
-                mMarkLatLngMap = new LatLng(bd[1], bd[0]);
+            try {
+                Coordinate point = baidu.isChecked()
+                        ? MapCoordinates.fromBaidu(lng, lat, ServiceGo.DEFAULT_ALT)
+                        : new Coordinate(lng, lat, ServiceGo.DEFAULT_ALT);
+                setSelectedPoint(MapCoordinates.toMap(point), point);
+            } catch (IllegalArgumentException error) {
+                GoUtils.DisplayToast(this, getString(R.string.app_error_input));
+                return;
             }
             mMarkName = getString(R.string.map_manual_position);
             mMarkAddress = null;
             markMap();
-            mBaiduMap.setMapStatus(MapStatusUpdateFactory.newLatLng(mMarkLatLngMap));
+            if (mBaiduMap != null) mBaiduMap.setMapStatus(MapStatusUpdateFactory.newLatLng(mMarkLatLngMap));
             dialog.dismiss();
         });
         cancel.setOnClickListener(v -> dialog.dismiss());
@@ -818,9 +904,19 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
         underlineOnFocus(cancel);
     }
 
+    private static void setSelectedPoint(LatLng mapPoint, Coordinate point) {
+        mMarkLatLngMap = mapPoint;
+        mMarkWgs = point;
+    }
+
+    private static void selectMapPoint(LatLng mapPoint) {
+        setSelectedPoint(mapPoint, MapCoordinates.fromMap(mapPoint, ServiceGo.DEFAULT_ALT));
+    }
+
     //标定选择的位置
     private void markMap() {
-        if (mMarkLatLngMap != null) {
+        centerOnNextLocation = false;
+        if (mMarkLatLngMap != null && mBaiduMap != null) {
             MarkerOptions ooA = new MarkerOptions().position(mMarkLatLngMap).icon(mMapIndicator);
             mBaiduMap.clear();
             mBaiduMap.addOverlay(ooA);
@@ -830,18 +926,11 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
 
     private void resetMap() {
         mBaiduMap.clear();
-        mMarkLatLngMap = null;
+        setSelectedPoint(null, null);
         mMarkName = null;
         mMarkAddress = null;
         updateSimulationDock();
         if (!hasCurrentLocation) return;
-
-        MyLocationData locData = new MyLocationData.Builder()
-                .latitude(mCurrentLat)
-                .longitude(mCurrentLon)
-                .direction(mCurrentDirection)
-                .build();
-        mBaiduMap.setMyLocationData(locData);
 
         MapStatus.Builder builder = new MapStatus.Builder();
         builder.target(new LatLng(mCurrentLat, mCurrentLon)).zoom(18.0f);
@@ -849,26 +938,23 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
     }
 
     // 在地图上显示位置
-    public static boolean showLocation(String name, String bd09Longitude, String bd09Latitude) {
-        boolean ret = true;
-
+    public static boolean showLocation(String name, Coordinate point) {
         try {
-            if (!bd09Longitude.isEmpty() && !bd09Latitude.isEmpty()) {
-                mMarkName = name;
-                mMarkAddress = null;
-                mMarkLatLngMap = new LatLng(Double.parseDouble(bd09Latitude), Double.parseDouble(bd09Longitude));
-                MarkerOptions ooA = new MarkerOptions().position(mMarkLatLngMap).icon(mMapIndicator);
+            LatLng mapPoint = MapCoordinates.toMap(point);
+            mMarkName = name;
+            mMarkAddress = null;
+            setSelectedPoint(mapPoint, point);
+            MarkerOptions marker = new MarkerOptions().position(mapPoint).icon(mMapIndicator);
+            if (mBaiduMap != null) {
                 mBaiduMap.clear();
-                mBaiduMap.addOverlay(ooA);
-                MapStatusUpdate mapstatusupdate = MapStatusUpdateFactory.newLatLng(mMarkLatLngMap);
-                mBaiduMap.setMapStatus(mapstatusupdate);
+                mBaiduMap.addOverlay(marker);
+                mBaiduMap.setMapStatus(MapStatusUpdateFactory.newLatLng(mapPoint));
             }
-        } catch (Exception e) {
-            ret = false;
+            return true;
+        } catch (RuntimeException error) {
             XLog.e("ERROR: showHistoryLocation");
+            return false;
         }
-
-        return ret;
     }
 
     private void initSimulationDock() {
@@ -887,14 +973,10 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
         mPointBaidu = findViewById(R.id.poi_coordinates_baidu);
 
         mButtonStart.setOnClickListener(v -> {
-            if (ServiceGo.isRunning()) {
-                startPendingUntil = 0;
+            if (ServiceGo.isRunning() || ServiceGo.state() == ServiceGo.State.STARTING) {
+                pendingLocation = null;
                 ServiceGo.control(this, ServiceGo.ACTION_STOP, 0);
-                if (isServiceBound) {
-                    unbindService(mConnection);
-                    isServiceBound = false;
-                    mServiceBinder = null;
-                }
+                updateSimulationDock();
             } else {
                 startOrMoveToSelectedPoint(v);
             }
@@ -905,7 +987,7 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
                 GoUtils.DisplayToast(this, "模拟服务正在连接，请稍后再试");
                 return;
             }
-            mServiceBinder.setJoystickVisible(!mServiceBinder.isJoystickVisible());
+            mServiceBinder.setJoystickVisible(this, !mServiceBinder.isJoystickVisible());
             updateSimulationDock();
         });
         mPauseButton.setOnClickListener(v -> ServiceGo.control(this, ServiceGo.ACTION_TOGGLE, 0));
@@ -914,19 +996,18 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
         Button copy = findViewById(R.id.poi_copy);
         Button share = findViewById(R.id.poi_share);
         save.setOnClickListener(v -> {
-            if (mMarkLatLngMap == null) return;
-            double[] point = MapUtils.bd2wgs(mMarkLatLngMap.longitude, mMarkLatLngMap.latitude);
+            if (mMarkWgs == null) return;
             startActivity(RouteActivity.newPlace(this, TextUtils.isEmpty(mMarkName) ? "收藏地点" : mMarkName,
-                    point[0], point[1], 55));
+                    mMarkWgs.longitude, mMarkWgs.latitude, mMarkWgs.altitude));
         });
         copy.setOnClickListener(v -> {
-            if (mMarkLatLngMap == null) return;
+            if (mMarkWgs == null) return;
             ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-            clipboard.setPrimaryClip(ClipData.newPlainText(getString(R.string.map_input_title), selectedCoordinateText()));
+            clipboard.setPrimaryClip(ClipData.newPlainText(getString(R.string.input_position_gps), selectedCoordinateText()));
             GoUtils.DisplayToast(this, getString(R.string.app_location_copy));
         });
         share.setOnClickListener(v -> {
-            if (mMarkLatLngMap != null) ShareUtils.shareText(this, getString(R.string.map_share), selectedCoordinateText());
+            if (mMarkWgs != null) ShareUtils.shareText(this, getString(R.string.map_share), selectedCoordinateText());
         });
         underlineOnFocus(mButtonStart);
         underlineOnFocus(mJoystickButton);
@@ -948,18 +1029,22 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
     }
 
     private String selectedCoordinateText() {
-        return String.format(Locale.ROOT, "%.6f,%.6f", mMarkLatLngMap.longitude, mMarkLatLngMap.latitude);
+        return MapCoordinates.formatInput(mMarkWgs.longitude) + "," + MapCoordinates.formatInput(mMarkWgs.latitude);
     }
 
     private void updateSimulationDock() {
         if (mButtonStart == null) return;
+        ServiceGo.State state = ServiceGo.state();
         boolean running = ServiceGo.isRunning();
-        if (running) startPendingUntil = 0;
-        boolean pending = SystemClock.elapsedRealtime() < startPendingUntil;
+        boolean pending = state == ServiceGo.State.STARTING;
+        boolean failed = state == ServiceGo.State.FAILED;
+        boolean stoppable = running || pending;
+        Coordinate current = ServiceGo.currentPosition();
+        completePendingLocation(state, current);
         boolean route = ServiceGo.hasActiveRoute();
         boolean paused = route && ServiceGo.isActiveRoutePaused();
         boolean finished = route && ServiceGo.isActiveRouteFinished();
-        boolean selected = mMarkLatLngMap != null;
+        boolean selected = mMarkWgs != null;
 
         if (running && !isServiceBound && mConnection != null) {
             isServiceBound = bindService(new Intent(this, ServiceGo.class), mConnection, 0);
@@ -968,16 +1053,12 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
             isServiceBound = false;
             mServiceBinder = null;
         }
-        if (renderedRunning == null || running != renderedRunning || pending != renderedPending) {
-            renderedRunning = running;
-            renderedPending = pending;
-            mButtonStart.setEnabled(!pending);
-            mButtonStart.setText(running ? R.string.map_stop_simulation : R.string.map_start_simulation);
-            mButtonStart.setCompoundDrawablesRelativeWithIntrinsicBounds(running ? R.drawable.ic_stop : R.drawable.ic_play, 0, 0, 0);
+        if (renderedStoppable == null || stoppable != renderedStoppable) {
+            renderedStoppable = stoppable;
+            mButtonStart.setText(stoppable ? R.string.map_stop_simulation : R.string.map_start_simulation);
+            mButtonStart.setCompoundDrawablesRelativeWithIntrinsicBounds(stoppable ? R.drawable.ic_stop : R.drawable.ic_play, 0, 0, 0);
             mButtonStart.setCompoundDrawablePadding(Math.round(6 * getResources().getDisplayMetrics().density));
-            mButtonStart.setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(
-                    getColor(pending ? R.color.ui_ink : R.color.ui_on_primary)));
-            mButtonStart.setTextColor(getColor(pending ? R.color.ui_ink : R.color.ui_on_primary));
+            mButtonStart.setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(getColor(R.color.ui_on_primary)));
         }
         int dockTitle = R.string.map_choose_place;
         if (selected) dockTitle = R.string.map_point_title;
@@ -986,21 +1067,23 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
         if (paused) dockTitle = R.string.map_route_paused;
         if (finished) dockTitle = R.string.map_route_finished;
         updateText(mDockTitle, getString(dockTitle));
-        if (pending) {
-            updateText(mDockStatus, getString(R.string.map_simulation_starting));
-        } else if (running) {
+        if (stoppable || failed) {
             updateText(mDockStatus, ServiceGo.status());
+        } else if (deviceLocationStatus != 0) {
+            String status = getString(deviceLocationStatus);
+            if (hasCurrentLocation && deviceLocationStatus != R.string.map_last_device_location) {
+                status = getString(R.string.map_device_location_stale, status);
+            }
+            updateText(mDockStatus, status);
         } else {
             updateText(mDockStatus, getString(hasCurrentLocation ? R.string.map_current_location : R.string.map_pick_instruction));
         }
-        mDockStatus.setVisibility(!running && selected && !pending ? View.GONE : View.VISIBLE);
-        Coordinate current = ServiceGo.currentPosition();
+        mDockStatus.setVisibility(selected && !stoppable && !failed && !centerOnNextLocation ? View.GONE : View.VISIBLE);
         if (running && current != null) {
-            updateText(mDockCoordinates, getString(R.string.map_gps_coordinates, current.latitude, current.longitude));
+            updateText(mDockCoordinates, getString(R.string.map_simulated_coordinates, current.latitude, current.longitude));
             mDockCoordinates.setVisibility(View.VISIBLE);
-        } else if (!selected && hasCurrentLocation) {
-            double[] coordinates = MapUtils.bd2wgs(mCurrentLon, mCurrentLat);
-            updateText(mDockCoordinates, getString(R.string.map_gps_coordinates, coordinates[1], coordinates[0]));
+        } else if (!selected && hasCurrentLocation && mCurrentWgs != null) {
+            updateText(mDockCoordinates, getString(R.string.map_gps_coordinates, mCurrentWgs.latitude, mCurrentWgs.longitude));
             mDockCoordinates.setVisibility(View.VISIBLE);
         } else {
             mDockCoordinates.setVisibility(View.GONE);
@@ -1016,12 +1099,11 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
         mPointDetail.setVisibility(selected ? View.VISIBLE : View.GONE);
         mUsePoint.setVisibility(selected && running ? View.VISIBLE : View.GONE);
         if (selected) {
-            double[] gps = MapUtils.bd2wgs(mMarkLatLngMap.longitude, mMarkLatLngMap.latitude);
             updateText(mPointName, TextUtils.isEmpty(mMarkName) ? getString(R.string.map_selected_position) : mMarkName);
             mPointAddress.setVisibility(TextUtils.isEmpty(mMarkAddress) || TextUtils.equals(mMarkName, mMarkAddress)
                     ? View.GONE : View.VISIBLE);
             updateText(mPointAddress, mMarkAddress);
-            updateText(mPointGps, getString(R.string.map_gps_coordinates, gps[1], gps[0]));
+            updateText(mPointGps, getString(R.string.map_gps_coordinates, mMarkWgs.latitude, mMarkWgs.longitude));
             updateText(mPointBaidu, getString(R.string.map_baidu_coordinates, mMarkLatLngMap.latitude, mMarkLatLngMap.longitude));
         }
     }
@@ -1032,70 +1114,61 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
     }
 
     private void startOrMoveToSelectedPoint(View anchor) {
-        if (mMarkLatLngMap == null) {
+        if (mMarkWgs == null) {
             Snackbar.make(anchor, R.string.map_pick_instruction, Snackbar.LENGTH_LONG).show();
             return;
         }
-        if (!GoUtils.isNetworkAvailable(this)) {
-            GoUtils.DisplayToast(this, getString(R.string.app_error_network));
-            return;
-        }
-        boolean running = ServiceGo.isRunning();
         boolean location = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
-        boolean gps = GoUtils.isGpsOpened(this);
-        boolean overlay = Settings.canDrawOverlays(this);
-        boolean mock = running || GoUtils.isAllowMockLocation(this);
-        if (!location || !gps || !overlay || !mock) {
-            showSimulationPermissions(location, gps, overlay, mock);
+        boolean gps = GoUtils.isLocationEnabled(this);
+        boolean mock = GoUtils.isAllowMockLocation(this);
+        if (!location || !gps || !mock) {
+            showSimulationPermissions(location, gps, mock);
             return;
         }
 
-        double[] point = MapUtils.bd2wgs(mMarkLatLngMap.longitude, mMarkLatLngMap.latitude);
-        double altitude;
+        double altitude = mMarkWgs.altitude;
         try {
-            altitude = Double.parseDouble(sharedPreferences.getString("setting_altitude", "55.0"));
-        } catch (NumberFormatException e) {
-            altitude = 55;
+            double configuredAltitude = Double.parseDouble(sharedPreferences.getString("setting_altitude", "55.0"));
+            if (Double.isFinite(configuredAltitude)) altitude = configuredAltitude;
+        } catch (NumberFormatException ignored) {
+            // Use the selected point's altitude if the saved preference is invalid.
         }
-        if (running) {
-            if (mServiceBinder == null) {
-                GoUtils.DisplayToast(this, "模拟服务正在连接，请稍后再试");
-                return;
-            }
-            mServiceBinder.setPosition(point[0], point[1], altitude);
-            Snackbar.make(anchor, "已传送到新位置", Snackbar.LENGTH_LONG).show();
-        } else {
-            Intent service = new Intent(this, ServiceGo.class)
-                    .putExtra(LNG_MSG_ID, point[0]).putExtra(LAT_MSG_ID, point[1]).putExtra(ALT_MSG_ID, altitude);
-            if (!isServiceBound) isServiceBound = bindService(service, mConnection, BIND_AUTO_CREATE);
-            startPendingUntil = SystemClock.elapsedRealtime() + 1500;
-            startForegroundService(service);
+        Coordinate point = new Coordinate(mMarkWgs.longitude, mMarkWgs.latitude, altitude);
+        if (ServiceGo.startPlace(this, point)) {
+            pendingLocation = new PendingLocation(ServiceGo.requestId(), point, mMarkLatLngMap, mMarkName);
         }
-        recordCurrentLocation(mMarkLatLngMap.longitude, mMarkLatLngMap.latitude);
-        mMarkLatLngMap = null;
-        mMarkName = null;
-        mMarkAddress = null;
         updateSimulationDock();
-        if (GoUtils.isWifiEnabled(this)) GoUtils.showDisableWifiDialog(this);
     }
 
-    private void showSimulationPermissions(boolean location, boolean gps, boolean overlay, boolean mock) {
+    private void completePendingLocation(ServiceGo.State state, Coordinate current) {
+        PendingLocation submission = pendingLocation;
+        if (submission == null) return;
+        if (submission.requestId != ServiceGo.requestId() || state == ServiceGo.State.FAILED || state == ServiceGo.State.IDLE) {
+            pendingLocation = null;
+            return;
+        }
+        if (current == null) return;
+        pendingLocation = null;
+        recordCurrentLocation(submission.point, submission.mapPoint, submission.name);
+        if (mMarkLatLngMap == submission.mapPoint) {
+            setSelectedPoint(null, null);
+            mMarkName = null;
+            mMarkAddress = null;
+        }
+    }
+
+    private void showSimulationPermissions(boolean location, boolean gps, boolean mock) {
         View content = getLayoutInflater().inflate(R.layout.map_permission_sheet, null);
         LinearLayout rows = content.findViewById(R.id.map_permission_rows);
         BottomSheetDialog dialog = showMapSheet(content);
 
         Runnable developerSettings = () -> openSetting(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS, null);
-        Runnable requestLocation = () -> requestPermissions(new String[]{
-                Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, 93);
-        Runnable overlaySettings = () -> openSetting(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                Uri.parse("package:" + getPackageName()));
+        Runnable requestLocation = this::requestDeviceLocationPermission;
         Runnable gpsSettings = () -> openSetting(Settings.ACTION_LOCATION_SOURCE_SETTINGS, null);
         addPermissionRow(rows, dialog, R.drawable.ic_menu_dev, R.string.map_permission_developer,
                 R.string.map_permission_developer_detail, mock, developerSettings);
         addPermissionRow(rows, dialog, R.drawable.ic_position, R.string.map_permission_location,
                 R.string.map_permission_location_detail, location, requestLocation);
-        addPermissionRow(rows, dialog, R.drawable.ic_layers, R.string.map_permission_overlay,
-                R.string.map_permission_overlay_detail, overlay, overlaySettings);
         addPermissionRow(rows, dialog, R.drawable.ic_home_position, R.string.map_permission_gps,
                 R.string.map_permission_gps_detail, gps, gpsSettings);
 
@@ -1105,7 +1178,6 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
             dialog.dismiss();
             if (!location) requestLocation.run();
             else if (!gps) gpsSettings.run();
-            else if (!overlay) overlaySettings.run();
             else developerSettings.run();
         });
     }
@@ -1168,6 +1240,8 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
                 searchHistoryItem.put(DataBaseHistorySearch.DB_COLUMN_DESCRIPTION, cursor.getString(2));
                 searchHistoryItem.put(DataBaseHistorySearch.DB_COLUMN_TIMESTAMP, "" + cursor.getInt(3));
                 searchHistoryItem.put(DataBaseHistorySearch.DB_COLUMN_IS_LOCATION, "" + cursor.getInt(4));
+                searchHistoryItem.put(DataBaseHistorySearch.DB_COLUMN_LONGITUDE_WGS84, cursor.getString(5));
+                searchHistoryItem.put(DataBaseHistorySearch.DB_COLUMN_LATITUDE_WGS84, cursor.getString(6));
                 searchHistoryItem.put(DataBaseHistorySearch.DB_COLUMN_LONGITUDE_CUSTOM, cursor.getString(7));
                 searchHistoryItem.put(DataBaseHistorySearch.DB_COLUMN_LATITUDE_CUSTOM, cursor.getString(8));
                 data.add(searchHistoryItem);
@@ -1181,21 +1255,20 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
     }
 
     // Persist coordinates immediately; resolve their label with the same Android SDK key.
-    private void recordCurrentLocation(double lng, double lat) {
-        double[] wgs = MapUtils.bd2wgs(lng, lat);
-        String longitude = Double.toString(wgs[0]);
-        String latitude = Double.toString(wgs[1]);
-        String label = mMarkName == null || mMarkName.trim().isEmpty()
-                ? getString(R.string.history_location_default_name) : mMarkName;
+    private void recordCurrentLocation(Coordinate location, LatLng mapPoint, String name) {
+        String longitude = Double.toString(location.longitude);
+        String latitude = Double.toString(location.latitude);
+        String label = name == null || name.trim().isEmpty()
+                ? getString(R.string.history_location_default_name) : name;
         ContentValues values = new ContentValues();
         values.put(DataBaseHistoryLocation.DB_COLUMN_LOCATION, label);
         values.put(DataBaseHistoryLocation.DB_COLUMN_LONGITUDE_WGS84, longitude);
         values.put(DataBaseHistoryLocation.DB_COLUMN_LATITUDE_WGS84, latitude);
         values.put(DataBaseHistoryLocation.DB_COLUMN_TIMESTAMP, System.currentTimeMillis() / 1000);
-        values.put(DataBaseHistoryLocation.DB_COLUMN_LONGITUDE_CUSTOM, Double.toString(lng));
-        values.put(DataBaseHistoryLocation.DB_COLUMN_LATITUDE_CUSTOM, Double.toString(lat));
+        values.put(DataBaseHistoryLocation.DB_COLUMN_LONGITUDE_CUSTOM, Double.toString(mapPoint.longitude));
+        values.put(DataBaseHistoryLocation.DB_COLUMN_LATITUDE_CUSTOM, Double.toString(mapPoint.latitude));
         DataBaseHistoryLocation.saveHistoryLocation(mLocationHistoryDB, values);
-        if (MapSettings.apiKey(this).isEmpty()) return;
+        if (MapSettings.apiKey(this).isEmpty() || !GoUtils.isNetworkAvailable(this)) return;
 
         GeoCoder coder = GeoCoder.newInstance();
         historyGeocoders.add(coder);
@@ -1218,7 +1291,7 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
             }
         });
         try {
-            if (!coder.reverseGeoCode(new ReverseGeoCodeOption().location(new LatLng(lat, lng)))) {
+            if (!coder.reverseGeoCode(new ReverseGeoCodeOption().location(mapPoint))) {
                 historyGeocoders.remove(coder); coder.destroy();
             }
         } catch (RuntimeException error) {
@@ -1239,13 +1312,11 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
             String lat = ((TextView) view.findViewById(R.id.poi_latitude)).getText().toString();
             mMarkName = ((TextView) view.findViewById(R.id.poi_name)).getText().toString();
             mMarkAddress = ((TextView) view.findViewById(R.id.poi_address)).getText().toString();
-            mMarkLatLngMap = new LatLng(Double.parseDouble(lat), Double.parseDouble(lng));
+            selectMapPoint(new LatLng(Double.parseDouble(lat), Double.parseDouble(lng)));
             MapStatusUpdate mapstatusupdate = MapStatusUpdateFactory.newLatLng(mMarkLatLngMap);
             mBaiduMap.setMapStatus(mapstatusupdate);
 
             markMap();
-
-            double[] latLng = MapUtils.bd2wgs(mMarkLatLngMap.longitude, mMarkLatLngMap.latitude);
 
             // mSearchList.setVisibility(View.GONE);
             //搜索历史 插表参数
@@ -1255,8 +1326,8 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
             contentValues.put(DataBaseHistorySearch.DB_COLUMN_IS_LOCATION, DataBaseHistorySearch.DB_SEARCH_TYPE_RESULT);
             contentValues.put(DataBaseHistorySearch.DB_COLUMN_LONGITUDE_CUSTOM, lng);
             contentValues.put(DataBaseHistorySearch.DB_COLUMN_LATITUDE_CUSTOM, lat);
-            contentValues.put(DataBaseHistorySearch.DB_COLUMN_LONGITUDE_WGS84, String.valueOf(latLng[0]));
-            contentValues.put(DataBaseHistorySearch.DB_COLUMN_LATITUDE_WGS84, String.valueOf(latLng[1]));
+            contentValues.put(DataBaseHistorySearch.DB_COLUMN_LONGITUDE_WGS84, Double.toString(mMarkWgs.longitude));
+            contentValues.put(DataBaseHistorySearch.DB_COLUMN_LATITUDE_WGS84, Double.toString(mMarkWgs.latitude));
             contentValues.put(DataBaseHistorySearch.DB_COLUMN_TIMESTAMP, System.currentTimeMillis() / 1000);
 
             DataBaseHistorySearch.saveHistorySearch(mSearchHistoryDB, contentValues);
@@ -1276,15 +1347,24 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
                 String lat = ((TextView) view.findViewById(R.id.search_latitude)).getText().toString();
                 mMarkName = searchKey;
                 mMarkAddress = searchDescription;
-                mMarkLatLngMap = new LatLng(Double.parseDouble(lat), Double.parseDouble(lng));
+                @SuppressWarnings("unchecked")
+                Map<String, Object> record = (Map<String, Object>) parent.getItemAtPosition(position);
+                try {
+                    Coordinate point = MapCoordinates.fromStored(
+                            (String) record.get(DataBaseHistorySearch.DB_COLUMN_LONGITUDE_WGS84),
+                            (String) record.get(DataBaseHistorySearch.DB_COLUMN_LATITUDE_WGS84),
+                            lng, lat, ServiceGo.DEFAULT_ALT);
+                    setSelectedPoint(MapCoordinates.toMap(point), point);
+                } catch (IllegalArgumentException error) {
+                    GoUtils.DisplayToast(this, getString(R.string.app_error_location));
+                    return;
+                }
                 MapStatusUpdate mapstatusupdate = MapStatusUpdateFactory.newLatLng(mMarkLatLngMap);
                 mBaiduMap.setMapStatus(mapstatusupdate);
 
                 markMap();
 
-                double[] latLng = MapUtils.bd2wgs(mMarkLatLngMap.longitude, mMarkLatLngMap.latitude);
-
-                //设置列表不可见
+                    //设置列表不可见
                 mHistoryLayout.setVisibility(View.GONE);
                 searchItem.collapseActionView();
                 //更新表
@@ -1292,10 +1372,10 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
                 contentValues.put(DataBaseHistorySearch.DB_COLUMN_KEY, searchKey);
                 contentValues.put(DataBaseHistorySearch.DB_COLUMN_DESCRIPTION, searchDescription);
                 contentValues.put(DataBaseHistorySearch.DB_COLUMN_IS_LOCATION, DataBaseHistorySearch.DB_SEARCH_TYPE_RESULT);
-                contentValues.put(DataBaseHistorySearch.DB_COLUMN_LONGITUDE_CUSTOM, lng);
-                contentValues.put(DataBaseHistorySearch.DB_COLUMN_LATITUDE_CUSTOM, lat);
-                contentValues.put(DataBaseHistorySearch.DB_COLUMN_LONGITUDE_WGS84, String.valueOf(latLng[0]));
-                contentValues.put(DataBaseHistorySearch.DB_COLUMN_LATITUDE_WGS84, String.valueOf(latLng[1]));
+                contentValues.put(DataBaseHistorySearch.DB_COLUMN_LONGITUDE_CUSTOM, Double.toString(mMarkLatLngMap.longitude));
+                contentValues.put(DataBaseHistorySearch.DB_COLUMN_LATITUDE_CUSTOM, Double.toString(mMarkLatLngMap.latitude));
+                contentValues.put(DataBaseHistorySearch.DB_COLUMN_LONGITUDE_WGS84, Double.toString(mMarkWgs.longitude));
+                contentValues.put(DataBaseHistorySearch.DB_COLUMN_LATITUDE_WGS84, Double.toString(mMarkWgs.latitude));
                 contentValues.put(DataBaseHistorySearch.DB_COLUMN_TIMESTAMP, System.currentTimeMillis() / 1000);
 
                 DataBaseHistorySearch.saveHistorySearch(mSearchHistoryDB, contentValues);

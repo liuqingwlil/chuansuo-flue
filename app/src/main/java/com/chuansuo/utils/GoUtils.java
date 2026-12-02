@@ -1,14 +1,13 @@
 package com.chuansuo.utils;
 
-import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.app.AppOpsManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
-import android.location.Criteria;
 import android.location.LocationManager;
-import android.location.provider.ProviderProperties;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -16,6 +15,7 @@ import android.net.Uri;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.CountDownTimer;
+import android.os.Process;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.widget.Toast;
@@ -24,7 +24,6 @@ import androidx.appcompat.app.AlertDialog;
 
 import java.text.SimpleDateFormat;
 import java.util.Date;
-import java.util.List;
 import java.util.Locale;
 
 public class GoUtils {
@@ -86,45 +85,19 @@ public class GoUtils {
         return locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER);
     }
 
-    // 判断是否已在开发者选项中开启模拟位置权限（注意下面临时添加 @SuppressLint("wrongconstant") 以处理 addTestProvider 参数值的 lint 错误）
-    @SuppressLint("wrongconstant")
+    public static boolean isLocationEnabled(Context context) {
+        LocationManager manager = context.getSystemService(LocationManager.class);
+        if (manager == null) return false;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) return manager.isLocationEnabled();
+        return manager.isProviderEnabled(LocationManager.GPS_PROVIDER)
+                || manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER);
+    }
+
     public static boolean isAllowMockLocation(Context context) {
-        boolean canMockPosition = false;
-        int index;
-
-        try {
-            LocationManager locationManager = (LocationManager) context.getSystemService(Context.LOCATION_SERVICE);//获得LocationManager引用
-
-            List<String> list = locationManager.getAllProviders();
-            for (index = 0; index < list.size(); index++) {
-                if (list.get(index).equals(LocationManager.GPS_PROVIDER)) {
-                    break;
-                }
-            }
-
-            if (index < list.size()) {
-                // 注意，由于 android api 问题，下面的参数会提示错误(以下参数是通过相关API获取的真实GPS参数，不是随便写的)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    locationManager.addTestProvider(LocationManager.GPS_PROVIDER, false, true, false,
-                            false, true, true, true, ProviderProperties.POWER_USAGE_HIGH, ProviderProperties.ACCURACY_FINE);
-                } else {
-                    locationManager.addTestProvider(LocationManager.GPS_PROVIDER, false, true, false,
-                            false, true, true, true, Criteria.POWER_HIGH, Criteria.ACCURACY_FINE);
-                }
-                canMockPosition = true;
-            }
-
-            // 模拟位置可用
-            if (canMockPosition) {
-                // remove test provider
-                locationManager.setTestProviderEnabled(LocationManager.GPS_PROVIDER, false);
-                locationManager.removeTestProvider(LocationManager.GPS_PROVIDER);
-            }
-        } catch (SecurityException e) {
-            e.printStackTrace();
-        }
-
-        return canMockPosition;
+        AppOpsManager appOps = context.getSystemService(AppOpsManager.class);
+        if (appOps == null) return false;
+        return appOps.checkOpNoThrow(AppOpsManager.OPSTR_MOCK_LOCATION,
+                Process.myUid(), context.getPackageName()) == AppOpsManager.MODE_ALLOWED;
     }
 
     /**
@@ -197,16 +170,23 @@ public class GoUtils {
                 .show();
     }
 
+    public static Intent overlaySettingsIntent(Context context) {
+        return new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + context.getPackageName()))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+    }
+
     //提醒开启悬浮窗的弹框
     public static  void showEnableFloatWindowDialog(Context context) {
+        if (!(context instanceof Activity)) {
+            DisplayToast(context, "请在系统设置中允许穿梭显示悬浮窗");
+            return;
+        }
         new AlertDialog.Builder(context)
                 .setTitle("启用悬浮窗")//这里是表头的内容
                 .setMessage("为了模拟定位的稳定性，建议开启\"显示悬浮窗\"选项")//这里是中间显示的具体信息
                 .setPositiveButton("设置",(dialog, which) -> {
                     try {
-                        Intent intent = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + context.getPackageName()));
-                        intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                        context.startActivity(intent);
+                        context.startActivity(overlaySettingsIntent(context));
                     } catch (Exception e) {
                         e.printStackTrace();
                     }

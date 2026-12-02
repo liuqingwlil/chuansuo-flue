@@ -72,7 +72,7 @@ public class RoutePlayerTest {
     }
     @Test public void simulationHasOnlyOneCoordinateOwner() {
         SimulationEngine e = new SimulationEngine(); e.startRoute(new RoutePlayer(line(), 10, false, 0)); e.tick(1000);
-        e.move(1, .001, 0, 90); assertEquals(SimulationEngine.Mode.JOYSTICK, e.mode()); assertNull(e.route());
+        e.setJoystickInput(false, 1, 90, 1000); assertEquals(SimulationEngine.Mode.JOYSTICK, e.mode()); assertNull(e.route());
         Coordinate a = e.tick(2000); assertEquals(a.longitude, e.tick(10000).longitude, 0);
         e.startRoute(new RoutePlayer(line(), 10, false, 10000)); e.setPosition(new Coordinate(116, 39, 55));
         assertEquals(SimulationEngine.Mode.FIXED, e.mode()); assertEquals(116, e.tick(50000).longitude, 0);
@@ -84,6 +84,6 @@ public class RoutePlayerTest {
     }
     @Test public void zeroJoystickCallbackDoesNotCancelRoute() {
         SimulationEngine e = new SimulationEngine(); e.startRoute(new RoutePlayer(line(), 10, false, 0));
-        e.move(1, 0, 0, 0); assertEquals(SimulationEngine.Mode.ROUTE, e.mode());
+        e.setJoystickInput(false, 0, 0, 0); assertEquals(SimulationEngine.Mode.ROUTE, e.mode());
     }
 }

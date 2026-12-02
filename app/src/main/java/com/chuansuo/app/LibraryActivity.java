@@ -50,6 +50,7 @@ public class LibraryActivity extends AppCompatActivity {
     private TextView empty;
     private TextView status;
     private View playback;
+    private View playbackControls;
     private Button togglePlayback, playbackSpeed;
     private final Handler statusHandler = new Handler(Looper.getMainLooper());
     private final Runnable statusTick = new Runnable() {
@@ -175,6 +176,7 @@ public class LibraryActivity extends AppCompatActivity {
         status = ui.text("", 14, ui.muted, false);
         ui.add(panel, status, 4);
         LinearLayout controls = ui.row();
+        playbackControls = controls;
         togglePlayback = ui.button("暂停", false, R.drawable.ic_pause,
                 () -> ServiceGo.control(this, ServiceGo.ACTION_TOGGLE, 0));
         controls.addView(togglePlayback, ui.fillWeight());
@@ -190,9 +192,10 @@ public class LibraryActivity extends AppCompatActivity {
     }
 
     private void updatePlayback() {
-        boolean running = ServiceGo.isRunning();
-        playback.setVisibility(running ? View.VISIBLE : View.GONE);
-        if (!running) return;
+        ServiceGo.State state = ServiceGo.state();
+        playback.setVisibility(state == ServiceGo.State.IDLE ? View.GONE : View.VISIBLE);
+        if (state == ServiceGo.State.IDLE) return;
+        playbackControls.setVisibility(state == ServiceGo.State.FAILED ? View.GONE : View.VISIBLE);
         String currentStatus = ServiceGo.status();
         if (!TextUtils.equals(status.getText(), currentStatus)) status.setText(currentStatus);
 
@@ -450,7 +453,10 @@ public class LibraryActivity extends AppCompatActivity {
         ui.decorateIcon(file, R.drawable.ic_leading_in, ui.accent, 24);
         ui.add(panel, file, 12);
         ui.add(panel, ui.text("GPX · WGS84 · " + parsed.size() + " 个条目", 13, ui.muted, false), 4);
-        ui.add(panel, ui.divider(), 12);
+        View divider = ui.divider();
+        LinearLayout.LayoutParams dividerParams = (LinearLayout.LayoutParams) divider.getLayoutParams();
+        dividerParams.topMargin = ui.dp(12);
+        panel.addView(divider);
 
         ListView choices = new ListView(this);
         choices.setChoiceMode(ListView.CHOICE_MODE_MULTIPLE);

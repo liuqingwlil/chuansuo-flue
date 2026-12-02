@@ -15,7 +15,8 @@ import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
-import android.view.inputmethod.InputMethodManager;import android.widget.LinearLayout;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.SimpleAdapter;
 import android.widget.TextView;
@@ -23,11 +24,8 @@ import android.widget.EditText;
 import android.widget.PopupMenu;
 import android.view.Gravity;
 
-import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.Objects;
 import java.util.Locale;
 import java.util.List;
 import java.util.Map;
@@ -35,9 +33,13 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 
+import com.baidu.mapapi.model.LatLng;
 import com.chuansuo.database.DataBaseHistoryLocation;
+import com.chuansuo.model.Coordinate;
+import com.chuansuo.service.ServiceGo;
 import com.chuansuo.utils.GoUtils;
 import com.chuansuo.utils.HistoryPolicy;
+import com.chuansuo.utils.MapCoordinates;
 
 public class HistoryActivity extends BaseActivity {
     public static final String KEY_ID = "KEY_ID";
@@ -48,6 +50,7 @@ public class HistoryActivity extends BaseActivity {
 
     private static final String KEY_DAY = "KEY_DAY";
     private static final String KEY_PRECISE_WGS = "KEY_PRECISE_WGS";
+    private static final String KEY_COORDINATE = "KEY_COORDINATE";
     private static final DateTimeFormatter DAY_FORMAT = DateTimeFormatter.ofPattern("yyyy年M月d日", Locale.CHINA);
 
     private ListView mRecordListView;
@@ -128,29 +131,25 @@ public class HistoryActivity extends BaseActivity {
                 null, null, DataBaseHistoryLocation.DB_COLUMN_TIMESTAMP + " DESC", null)) {
             while (cursor.moveToNext()) {
                 Map<String, Object> item = new HashMap<>();
-                int ID = cursor.getInt(0);
-                String Location = cursor.getString(1);
-                String Longitude = cursor.getString(2);
-                String Latitude = cursor.getString(3);
-                long TimeStamp = cursor.getLong(4);
-                String BD09Longitude = cursor.getString(5);
-                String BD09Latitude = cursor.getString(6);
-                Log.d("TB", ID + "\t" + Location + "\t" + Longitude + "\t" + Latitude + "\t" + TimeStamp + "\t" + BD09Longitude + "\t" + BD09Latitude);
-                BigDecimal bigDecimalLongitude = BigDecimal.valueOf(Double.parseDouble(Longitude));
-                BigDecimal bigDecimalLatitude = BigDecimal.valueOf(Double.parseDouble(Latitude));
-                BigDecimal bigDecimalBDLongitude = BigDecimal.valueOf(Double.parseDouble(BD09Longitude));
-                BigDecimal bigDecimalBDLatitude = BigDecimal.valueOf(Double.parseDouble(BD09Latitude));
-                double doubleLongitude = bigDecimalLongitude.setScale(11, RoundingMode.HALF_UP).doubleValue();
-                double doubleLatitude = bigDecimalLatitude.setScale(11, RoundingMode.HALF_UP).doubleValue();
-                double doubleBDLongitude = bigDecimalBDLongitude.setScale(11, RoundingMode.HALF_UP).doubleValue();
-                double doubleBDLatitude = bigDecimalBDLatitude.setScale(11, RoundingMode.HALF_UP).doubleValue();
-                item.put(KEY_ID, Integer.toString(ID));
-                item.put(KEY_LOCATION, Location);
-                item.put(KEY_TIME, GoUtils.timeStamp2Date(Long.toString(TimeStamp)));
-                item.put(KEY_DAY, Instant.ofEpochSecond(TimeStamp).atZone(ZoneId.systemDefault()).format(DAY_FORMAT));
-                item.put(KEY_LNG_LAT_WGS, getString(R.string.history_coordinates, doubleLongitude, doubleLatitude));
-                item.put(KEY_PRECISE_WGS, doubleLongitude + " " + doubleLatitude);
-                item.put(KEY_LNG_LAT_CUSTOM, "[经度:" + doubleBDLongitude + " 纬度:" + doubleBDLatitude + "]");
+                Coordinate point;
+                try {
+                    point = MapCoordinates.fromStored(cursor.getString(2), cursor.getString(3),
+                            cursor.getString(5), cursor.getString(6), ServiceGo.DEFAULT_ALT);
+                } catch (IllegalArgumentException error) {
+                    Log.w("HistoryActivity", "已跳过无效历史坐标");
+                    continue;
+                }
+                LatLng mapPoint = MapCoordinates.toMap(point);
+                long timestamp = cursor.getLong(4);
+                item.put(KEY_ID, Integer.toString(cursor.getInt(0)));
+                item.put(KEY_LOCATION, cursor.getString(1));
+                item.put(KEY_TIME, GoUtils.timeStamp2Date(Long.toString(timestamp)));
+                item.put(KEY_DAY, Instant.ofEpochSecond(timestamp).atZone(ZoneId.systemDefault()).format(DAY_FORMAT));
+                item.put(KEY_LNG_LAT_WGS, getString(R.string.history_coordinates, point.longitude, point.latitude));
+                item.put(KEY_COORDINATE, point);
+                item.put(KEY_PRECISE_WGS, MapCoordinates.formatInput(point.longitude) + " " + MapCoordinates.formatInput(point.latitude));
+                item.put(KEY_LNG_LAT_CUSTOM, String.format(Locale.ROOT, "[经度:%.11f 纬度:%.11f]",
+                        mapPoint.longitude, mapPoint.latitude));
                 data.add(item);
             }
         } catch (Exception e) {
@@ -257,53 +256,47 @@ public class HistoryActivity extends BaseActivity {
         builder.show();
     }
 
-    private String[] randomOffset(String longitude, String latitude) {
-        String max_offset_default = getResources().getString(R.string.setting_random_offset_default);
-        double lon_max_offset = Double.parseDouble(Objects.requireNonNull(sharedPreferences.getString("setting_lon_max_offset", max_offset_default)));
-        double lat_max_offset = Double.parseDouble(Objects.requireNonNull(sharedPreferences.getString("setting_lat_max_offset", max_offset_default)));
-        double lon = Double.parseDouble(longitude);
-        double lat = Double.parseDouble(latitude);
-
-        double randomLonOffset = (Math.random() * 2 - 1) * lon_max_offset;  // Longitude offset (meters)
-        double randomLatOffset = (Math.random() * 2 - 1) * lat_max_offset;  // Latitude offset (meters)
-
-        lon += randomLonOffset / 111320;    // (meters -> longitude)
-        lat += randomLatOffset / 110574;    // (meters -> latitude)
-
-        String offsetMessage = String.format(Locale.US, "经度偏移: %.2f米\n纬度偏移: %.2f米", randomLonOffset, randomLatOffset);
+    private Coordinate randomOffset(Coordinate point) {
+        String defaultOffset = getString(R.string.setting_random_offset_default);
+        double eastLimit = offsetLimit("setting_lon_max_offset", defaultOffset);
+        double northLimit = offsetLimit("setting_lat_max_offset", defaultOffset);
+        double east = (Math.random() * 2 - 1) * eastLimit;
+        double north = (Math.random() * 2 - 1) * northLimit;
+        double distance = Math.hypot(east, north);
+        if (!Double.isFinite(distance) || distance == 0) return point;
+        String offsetMessage = String.format(Locale.US, "经度偏移: %.2f米\n纬度偏移: %.2f米", east, north);
         GoUtils.DisplayToast(this, offsetMessage);
+        return point.destination(distance, Math.toDegrees(Math.atan2(east, north)));
+    }
 
-        return new String[]{String.valueOf(lon), String.valueOf(lat)};
+    private double offsetLimit(String key, String defaultOffset) {
+        try {
+            double limit = Double.parseDouble(sharedPreferences.getString(key, defaultOffset));
+            if (Double.isFinite(limit) && limit >= 0) return limit;
+        } catch (NumberFormatException ignored) {
+            // Use the default for invalid values from older preferences.
+        }
+        return Double.parseDouble(defaultOffset);
     }
 
     private void initRecordListView() {
         noRecordText = findViewById(R.id.record_no_textview);
         mRecordListView = findViewById(R.id.record_list_view);
-        mRecordListView.setOnItemClickListener((adapterView, view, i, l) -> {
-            String bd09Longitude;
-            String bd09Latitude;
-            String name;
-            name = ((TextView) view.findViewById(R.id.LocationText)).getText().toString();
-            String bd09LatLng = ((TextView) view.findViewById(R.id.BDLatLngText)).getText().toString();
-            bd09LatLng = bd09LatLng.substring(bd09LatLng.indexOf('[') + 1, bd09LatLng.indexOf(']'));
-            String[] latLngStr = bd09LatLng.split(" ");
-            bd09Longitude = latLngStr[0].substring(latLngStr[0].indexOf(':') + 1);
-            bd09Latitude = latLngStr[1].substring(latLngStr[1].indexOf(':') + 1);
-
-            // Random offset
-            if(sharedPreferences.getBoolean("setting_random_offset", false)) {
-                String[] offsetResult = randomOffset(bd09Longitude, bd09Latitude);
-                bd09Longitude = offsetResult[0];
-                bd09Latitude = offsetResult[1];
+        mRecordListView.setOnItemClickListener((parent, view, position, id) -> {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> record = (Map<String, Object>) parent.getItemAtPosition(position);
+            String name = (String) record.get(KEY_LOCATION);
+            Coordinate point = (Coordinate) record.get(KEY_COORDINATE);
+            if (sharedPreferences.getBoolean("setting_random_offset", false)) point = randomOffset(point);
+            if (!MainActivity.showLocation(name, point)) {
+                GoUtils.DisplayToast(this, getString(R.string.history_error_location));
             }
-
-            if (!MainActivity.showLocation(name, bd09Longitude, bd09Latitude)) {
-                GoUtils.DisplayToast(this, getResources().getString(R.string.history_error_location));
-            }
-            this.finish();
+            finish();
         });
 
         mRecordListView.setOnItemLongClickListener((parent, view, position, id) -> {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> record = (Map<String, Object>) parent.getItemAtPosition(position);
             PopupMenu popupMenu = new PopupMenu(HistoryActivity.this, view);
             popupMenu.setGravity(Gravity.END | Gravity.BOTTOM);
             popupMenu.getMenu().add("保存为收藏");
@@ -311,16 +304,12 @@ public class HistoryActivity extends BaseActivity {
             popupMenu.getMenu().add("删除");
 
             popupMenu.setOnMenuItemClickListener(item -> {
-                String locID = ((TextView) view.findViewById(R.id.LocationID)).getText().toString();
-                String name = ((TextView) view.findViewById(R.id.LocationText)).getText().toString();
+                String locID = (String) record.get(KEY_ID);
+                String name = (String) record.get(KEY_LOCATION);
                 switch (item.getTitle().toString()) {
                     case "保存为收藏":
-                        try (Cursor c = mHistoryLocationDB.query(DataBaseHistoryLocation.TABLE_NAME, null,
-                                DataBaseHistoryLocation.DB_COLUMN_ID + "=?", new String[]{locID}, null, null, null)) {
-                            if (c.moveToFirst()) startActivity(RouteActivity.newPlace(this, name,
-                                    Double.parseDouble(c.getString(c.getColumnIndexOrThrow(DataBaseHistoryLocation.DB_COLUMN_LONGITUDE_WGS84))),
-                                    Double.parseDouble(c.getString(c.getColumnIndexOrThrow(DataBaseHistoryLocation.DB_COLUMN_LATITUDE_WGS84))), 55));
-                        }
+                        Coordinate point = (Coordinate) record.get(KEY_COORDINATE);
+                        startActivity(RouteActivity.newPlace(this, name, point.longitude, point.latitude, point.altitude));
                         return true;
                     case "编辑":
                         showInputDialog(locID, name);

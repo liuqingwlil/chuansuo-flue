@@ -67,38 +67,7 @@ public class ButtonView extends LinearLayout {
                 btnCenter.setImageResource(R.drawable.ic_lock_open);
                 btnCenter.setColorFilter(getResources().getColor(R.color.ui_ink, mContext.getTheme()));
 
-                if (isNorth) {
-                    isNorth = false;
-                    btnNorth.setColorFilter(getResources().getColor(R.color.ui_ink, mContext.getTheme()));
-                }
-                if (isSouth) {
-                    isSouth = false;
-                    btnSouth.setColorFilter(getResources().getColor(R.color.ui_ink, mContext.getTheme()));
-                }
-                if (isWest) {
-                    isWest = false;
-                    btnWest.setColorFilter(getResources().getColor(R.color.ui_ink, mContext.getTheme()));
-                }
-                if (isEast) {
-                    isEast = false;
-                    btnEast.setColorFilter(getResources().getColor(R.color.ui_ink, mContext.getTheme()));
-                }
-                if (isEastNorth) {
-                    isEastNorth = false;
-                    btnEastNorth.setColorFilter(getResources().getColor(R.color.ui_ink, mContext.getTheme()));
-                }
-                if (isEastSouth) {
-                    isEastSouth = false;
-                    btnEastSouth.setColorFilter(getResources().getColor(R.color.ui_ink, mContext.getTheme()));
-                }
-                if (isWestNorth) {
-                    isWestNorth = false;
-                    btnWestNorth.setColorFilter(getResources().getColor(R.color.ui_ink, mContext.getTheme()));
-                }
-                if (isWestSouth) {
-                    isWestSouth = false;
-                    btnWestSouth.setColorFilter(getResources().getColor(R.color.ui_ink, mContext.getTheme()));
-                }
+                resetDirection();
                 if (mListener != null) {
                     mListener.clickAngleInfo(false,0, 0);
                 }
@@ -426,6 +395,20 @@ public class ButtonView extends LinearLayout {
                 }
             }
         });
+    }
+
+    void resetDirection() {
+        int neutral = getResources().getColor(R.color.ui_ink, mContext.getTheme());
+        btnNorth.setColorFilter(neutral);
+        btnSouth.setColorFilter(neutral);
+        btnWest.setColorFilter(neutral);
+        btnEast.setColorFilter(neutral);
+        btnEastNorth.setColorFilter(neutral);
+        btnEastSouth.setColorFilter(neutral);
+        btnWestNorth.setColorFilter(neutral);
+        btnWestSouth.setColorFilter(neutral);
+        isNorth = isSouth = isWest = isEast = false;
+        isEastNorth = isEastSouth = isWestNorth = isWestSouth = false;
     }
 
     public void setListener(ButtonViewClickListener mListener) {
