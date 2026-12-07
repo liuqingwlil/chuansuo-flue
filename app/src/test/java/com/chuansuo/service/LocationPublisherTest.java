@@ -67,6 +67,23 @@ public class LocationPublisherTest {
     }
 
     @Test
+    public void cleanupFailureStopsPublicationAndOnlyRetriesUnremovedProviders() {
+        Backend backend = new Backend();
+        backend.removalFailure = GPS;
+        LocationPublisher<Object> publisher = new LocationPublisher<>(backend);
+        publisher.prepare(() -> true);
+
+        assertFalse(publisher.close());
+        assertFalse(publisher.send(new Object(), () -> true).sent());
+
+        backend.removalFailure = null;
+        assertTrue(publisher.close());
+        assertTrue(publisher.close());
+        assertEquals(List.of("register GPS", "enable GPS", "register NETWORK", "enable NETWORK",
+                "remove GPS", "remove NETWORK", "remove GPS"), backend.events);
+    }
+
+    @Test
     public void permissionRevocationDuringPlaybackReportsBothSourcesUnavailable() {
         Backend backend = new Backend();
         LocationPublisher<Object> publisher = new LocationPublisher<>(backend);
@@ -125,6 +142,7 @@ public class LocationPublisherTest {
         final Map<LocationPublisher.Provider, Object> frames = new EnumMap<>(LocationPublisher.Provider.class);
         LocationPublisher.Provider registrationFailure;
         LocationPublisher.Provider enableFailure;
+        LocationPublisher.Provider removalFailure;
         LocationPublisher.Provider sendFailure;
         boolean rejectSends;
         Runnable onSend = () -> {};
@@ -149,6 +167,7 @@ public class LocationPublisherTest {
 
         @Override public void remove(LocationPublisher.Provider provider) {
             events.add("remove " + provider);
+            if (provider == removalFailure) throw new SecurityException();
         }
 
         @Override public void reportFailure(LocationPublisher.Provider provider, String operation, RuntimeException failure) {}

@@ -45,7 +45,7 @@ public class ServiceGo extends Service {
     public static final double DEFAULT_ALT = 55.0;
 
     public enum State {
-        IDLE, STARTING, RUNNING, DEGRADED, FAILED;
+        IDLE, STARTING, RUNNING, DEGRADED, STOPPING, CLEANUP_FAILED, FAILED;
 
         boolean isRunning() {
             return this == RUNNING || this == DEGRADED;
@@ -87,8 +87,11 @@ public class ServiceGo extends Service {
     private static final float SIMULATED_HORIZONTAL_ACCURACY_METERS = 5f;
 
     private static final AtomicLong requestSequence = new AtomicLong();
+    private static final Handler cleanupResultHandler = new Handler(Looper.getMainLooper());
     private static volatile Status published = new Status(0, State.IDLE, null, "");
     private static volatile ServiceGo active;
+    // Keep ownership of failed removals if Android recreates the service in this process.
+    private static LocationPublisher<Frame> publisher;
 
     // Sharing the queue across instances keeps cleanup ahead of a subsequent service's registration.
     private static final class LocationWorker {
@@ -105,8 +108,6 @@ public class ServiceGo extends Service {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ServiceGoBinder binder = new ServiceGoBinder();
     private final Runnable nextFrame = this::publishNextFrame;
-    private LocationPublisher<Frame> publisher;
-    private LocationManager locationManager;
     private NotificationManager notificationManager;
     private JoyStick joystick;
     private boolean foreground;
@@ -176,6 +177,8 @@ public class ServiceGo extends Service {
         Status current = published;
         switch (current.state) {
             case STARTING: return "模拟定位正在启动";
+            case STOPPING: return "正在停止模拟定位并清理测试定位源";
+            case CLEANUP_FAILED:
             case FAILED: return current.detail;
             case IDLE: return "模拟服务未启动";
             default: break;
@@ -199,6 +202,11 @@ public class ServiceGo extends Service {
     }
 
     private static boolean checkPermissions(Context context) {
+        State state = state();
+        if (state == State.STOPPING || state == State.CLEANUP_FAILED) {
+            Toast.makeText(context, status(), Toast.LENGTH_LONG).show();
+            return false;
+        }
         if (context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
             Toast.makeText(context, "请先授予精确定位权限", Toast.LENGTH_LONG).show();
             return false;
@@ -252,7 +260,9 @@ public class ServiceGo extends Service {
     public static void control(Context context, String action, double speed) {
         Status status = published;
         boolean stop = ACTION_STOP.equals(action);
-        if (!status.state.isRunning() && !(stop && status.state == State.STARTING)) {
+        if (stop && status.state == State.STOPPING) return;
+        boolean canStop = status.state == State.STARTING || status.state == State.CLEANUP_FAILED;
+        if (!status.state.isRunning() && !(stop && canStop)) {
             Toast.makeText(context, "模拟服务尚未启动", Toast.LENGTH_SHORT).show();
             return;
         }
@@ -272,11 +282,12 @@ public class ServiceGo extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
-        locationManager = getSystemService(LocationManager.class);
         notificationManager = getSystemService(NotificationManager.class);
         notificationManager.createNotificationChannel(new NotificationChannel(NOTIFICATION_CHANNEL,
                 "模拟定位", NotificationManager.IMPORTANCE_DEFAULT));
-        publisher = new LocationPublisher<>(new AndroidLocationBackend());
+        if (publisher == null) {
+            publisher = new LocationPublisher<>(new AndroidLocationBackend(getApplicationContext()));
+        }
         active = this;
     }
 
@@ -296,7 +307,7 @@ public class ServiceGo extends Service {
             changeRoute(action, intent.getDoubleExtra(EXTRA_SPEED, 1.2), requestId());
         } else if (ACTION_SHOW_JOYSTICK.equals(action) || ACTION_HIDE_JOYSTICK.equals(action)) {
             binder.setJoystickVisible(ACTION_SHOW_JOYSTICK.equals(action));
-        } else {
+        } else if (state() != State.STOPPING && state() != State.CLEANUP_FAILED) {
             if (request == 0) {
                 request = requestSequence.incrementAndGet();
                 published = new Status(request, State.STARTING, null, "");
@@ -441,39 +452,58 @@ public class ServiceGo extends Service {
     }
 
     private void endSession(long request, State state, String detail) {
-        if (!isCurrent(request)) return;
-        String message = detail == null ? "无法启动模拟定位" : detail;
-        published = new Status(request, state, null, message);
-        LocationWorker.handler.removeCallbacks(nextFrame);
-        LocationWorker.handler.post(() -> {
-            publisher.close();
-            ui.post(() -> {
-                if (active == this && request == requestId() && state() == state) stopSelf();
-            });
-        });
+        boolean retry = active == this && request == requestId() && state() == State.CLEANUP_FAILED;
+        if (!isCurrent(request) && !retry) return;
+        beginCleanup(request, state, detail == null ? "无法启动模拟定位" : detail);
         if (joystick != null) {
             joystick.stopMovement();
             joystick.hide();
         }
         firstOverlayShown = false;
-        if (foreground) {
-            stopForeground(STOP_FOREGROUND_REMOVE);
-            foreground = false;
+        if (foreground) updateNotification();
+    }
+
+    private void beginCleanup(long request, State finalState, String detail) {
+        published = new Status(request, State.STOPPING, null, "");
+        LocationWorker.handler.removeCallbacks(nextFrame);
+        LocationWorker.handler.post(() -> {
+            boolean removed = publisher.close();
+            cleanupResultHandler.post(() -> finishCleanup(request, finalState, detail, removed));
+        });
+    }
+
+    private void finishCleanup(long request, State finalState, String detail, boolean removed) {
+        if (request != requestId() || state() != State.STOPPING) return;
+        if (!removed) {
+            String message = GoUtils.isAllowMockLocation(this)
+                    ? "停止失败，测试定位源清理未完成，请重试停止"
+                    : "停止失败，请恢复穿梭的模拟定位授权后重试停止";
+            published = new Status(request, State.CLEANUP_FAILED, null, message);
+            if (active == this && foreground) updateNotification();
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+            return;
         }
-        if (state == State.FAILED) Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+        published = new Status(request, finalState, null, detail);
+        if (active == this) {
+            if (foreground) {
+                stopForeground(STOP_FOREGROUND_REMOVE);
+                foreground = false;
+            }
+            stopSelf();
+        }
+        Toast.makeText(this, finalState == State.IDLE ? "已停止模拟定位" : detail, Toast.LENGTH_LONG).show();
     }
 
     @Override
     public void onDestroy() {
         if (active == this) {
-            active = null;
             if (serviceRequestId == requestId() && (state() == State.STARTING || isRunning())) {
-                published = new Status(serviceRequestId, State.FAILED, null, "模拟定位服务已中断，请重新启动");
+                beginCleanup(requestId(), State.FAILED, "模拟定位服务已中断，请重新启动");
             }
+            active = null;
         }
         ui.removeCallbacksAndMessages(null);
         LocationWorker.handler.removeCallbacks(nextFrame);
-        LocationWorker.handler.post(publisher::close);
         if (joystick != null) joystick.destroy();
         if (foreground) stopForeground(STOP_FOREGROUND_REMOVE);
         super.onDestroy();
@@ -502,7 +532,10 @@ public class ServiceGo extends Service {
             builder.addAction(paused ? R.drawable.ic_play : R.drawable.ic_pause,
                     paused ? "继续" : "暂停", notificationAction(ACTION_TOGGLE, 3));
         }
-        builder.addAction(R.drawable.ic_stop, "停止", notificationAction(ACTION_STOP, 4));
+        if (state() != State.STOPPING) {
+            String label = state() == State.CLEANUP_FAILED ? "重试停止" : "停止";
+            builder.addAction(R.drawable.ic_stop, label, notificationAction(ACTION_STOP, 4));
+        }
         if (!foreground) {
             startForeground(NOTIFICATION_ID, builder.build());
             foreground = true;
@@ -595,7 +628,15 @@ public class ServiceGo extends Service {
         }
     }
 
-    private class AndroidLocationBackend implements LocationPublisher.Backend<Frame> {
+    private static class AndroidLocationBackend implements LocationPublisher.Backend<Frame> {
+        private final Context context;
+        private final LocationManager locationManager;
+
+        AndroidLocationBackend(Context context) {
+            this.context = context;
+            locationManager = context.getSystemService(LocationManager.class);
+        }
+
         @Override
         @SuppressLint("WrongConstant")
         public void register(LocationPublisher.Provider provider) {
@@ -648,11 +689,13 @@ public class ServiceGo extends Service {
 
         @Override
         public void remove(LocationPublisher.Provider provider) {
+            requireMockPermission();
             locationManager.removeTestProvider(providerName(provider));
+            requireMockPermission();
         }
 
         private void requireMockPermission() {
-            if (!GoUtils.isAllowMockLocation(ServiceGo.this)) throw new SecurityException("Mock location app op denied");
+            if (!GoUtils.isAllowMockLocation(context)) throw new SecurityException("Mock location app op denied");
         }
 
         @Override

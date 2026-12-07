@@ -173,7 +173,7 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
     private TextView mPointName;
     private TextView mPointAddress;
     private ProgressBar mRouteProgress;
-    private Boolean renderedStoppable;
+    private int renderedSimulationAction;
     private TextView mPointGps;
     private TextView mPointBaidu;
     private boolean hasCurrentLocation;
@@ -973,7 +973,9 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
         mPointBaidu = findViewById(R.id.poi_coordinates_baidu);
 
         mButtonStart.setOnClickListener(v -> {
-            if (ServiceGo.isRunning() || ServiceGo.state() == ServiceGo.State.STARTING) {
+            ServiceGo.State state = ServiceGo.state();
+            if (state == ServiceGo.State.STOPPING) return;
+            if (ServiceGo.isRunning() || state == ServiceGo.State.STARTING || state == ServiceGo.State.CLEANUP_FAILED) {
                 pendingLocation = null;
                 ServiceGo.control(this, ServiceGo.ACTION_STOP, 0);
                 updateSimulationDock();
@@ -1037,10 +1039,12 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
         ServiceGo.State state = ServiceGo.state();
         boolean running = ServiceGo.isRunning();
         boolean pending = state == ServiceGo.State.STARTING;
-        boolean failed = state == ServiceGo.State.FAILED;
-        boolean stoppable = running || pending;
+        boolean stopping = state == ServiceGo.State.STOPPING;
+        boolean cleanupFailed = state == ServiceGo.State.CLEANUP_FAILED;
+        boolean active = running || pending;
+        boolean showSimulationStatus = active || stopping || cleanupFailed || state == ServiceGo.State.FAILED;
         Coordinate current = ServiceGo.currentPosition();
-        completePendingLocation(state, current);
+        completePendingLocation(active, current);
         boolean route = ServiceGo.hasActiveRoute();
         boolean paused = route && ServiceGo.isActiveRoutePaused();
         boolean finished = route && ServiceGo.isActiveRouteFinished();
@@ -1053,10 +1057,15 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
             isServiceBound = false;
             mServiceBinder = null;
         }
-        if (renderedStoppable == null || stoppable != renderedStoppable) {
-            renderedStoppable = stoppable;
-            mButtonStart.setText(stoppable ? R.string.map_stop_simulation : R.string.map_start_simulation);
-            mButtonStart.setCompoundDrawablesRelativeWithIntrinsicBounds(stoppable ? R.drawable.ic_stop : R.drawable.ic_play, 0, 0, 0);
+        int simulationAction = R.string.map_start_simulation;
+        if (active || stopping) simulationAction = R.string.map_stop_simulation;
+        if (cleanupFailed) simulationAction = R.string.simulation_retry_stop;
+        mButtonStart.setEnabled(!stopping);
+        if (renderedSimulationAction != simulationAction) {
+            renderedSimulationAction = simulationAction;
+            mButtonStart.setText(simulationAction);
+            int icon = simulationAction == R.string.map_start_simulation ? R.drawable.ic_play : R.drawable.ic_stop;
+            mButtonStart.setCompoundDrawablesRelativeWithIntrinsicBounds(icon, 0, 0, 0);
             mButtonStart.setCompoundDrawablePadding(Math.round(6 * getResources().getDisplayMetrics().density));
             mButtonStart.setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(getColor(R.color.ui_on_primary)));
         }
@@ -1066,8 +1075,9 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
         if (route) dockTitle = R.string.map_route_playing;
         if (paused) dockTitle = R.string.map_route_paused;
         if (finished) dockTitle = R.string.map_route_finished;
+        if (stopping || cleanupFailed) dockTitle = R.string.map_simulation_title;
         updateText(mDockTitle, getString(dockTitle));
-        if (stoppable || failed) {
+        if (showSimulationStatus) {
             updateText(mDockStatus, ServiceGo.status());
         } else if (deviceLocationStatus != 0) {
             String status = getString(deviceLocationStatus);
@@ -1078,7 +1088,7 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
         } else {
             updateText(mDockStatus, getString(hasCurrentLocation ? R.string.map_current_location : R.string.map_pick_instruction));
         }
-        mDockStatus.setVisibility(selected && !stoppable && !failed && !centerOnNextLocation ? View.GONE : View.VISIBLE);
+        mDockStatus.setVisibility(selected && !showSimulationStatus && !centerOnNextLocation ? View.GONE : View.VISIBLE);
         if (running && current != null) {
             updateText(mDockCoordinates, getString(R.string.map_simulated_coordinates, current.latitude, current.longitude));
             mDockCoordinates.setVisibility(View.VISIBLE);
@@ -1140,10 +1150,10 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
         updateSimulationDock();
     }
 
-    private void completePendingLocation(ServiceGo.State state, Coordinate current) {
+    private void completePendingLocation(boolean active, Coordinate current) {
         PendingLocation submission = pendingLocation;
         if (submission == null) return;
-        if (submission.requestId != ServiceGo.requestId() || state == ServiceGo.State.FAILED || state == ServiceGo.State.IDLE) {
+        if (submission.requestId != ServiceGo.requestId() || !active) {
             pendingLocation = null;
             return;
         }

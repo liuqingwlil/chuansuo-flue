@@ -51,7 +51,7 @@ public class LibraryActivity extends AppCompatActivity {
     private TextView status;
     private View playback;
     private View playbackControls;
-    private Button togglePlayback, playbackSpeed;
+    private Button togglePlayback, playbackSpeed, stopPlayback;
     private final Handler statusHandler = new Handler(Looper.getMainLooper());
     private final Runnable statusTick = new Runnable() {
         @Override public void run() {
@@ -186,7 +186,9 @@ public class LibraryActivity extends AppCompatActivity {
         controls.addView(playbackSpeed, speedButton);
         LinearLayout.LayoutParams stopButton = ui.fillWeight();
         stopButton.setMarginStart(ui.dp(6));
-        controls.addView(ui.button("停止", true, R.drawable.ic_stop, () -> ServiceGo.control(this, ServiceGo.ACTION_STOP, 0)), stopButton);
+        stopPlayback = ui.button("停止", true, R.drawable.ic_stop,
+                () -> ServiceGo.control(this, ServiceGo.ACTION_STOP, 0));
+        controls.addView(stopPlayback, stopButton);
         ui.add(panel, controls, 8);
         return panel;
     }
@@ -196,6 +198,9 @@ public class LibraryActivity extends AppCompatActivity {
         playback.setVisibility(state == ServiceGo.State.IDLE ? View.GONE : View.VISIBLE);
         if (state == ServiceGo.State.IDLE) return;
         playbackControls.setVisibility(state == ServiceGo.State.FAILED ? View.GONE : View.VISIBLE);
+        stopPlayback.setEnabled(state != ServiceGo.State.STOPPING);
+        String stopAction = state == ServiceGo.State.CLEANUP_FAILED ? getString(R.string.simulation_retry_stop) : "停止";
+        if (!TextUtils.equals(stopPlayback.getText(), stopAction)) stopPlayback.setText(stopAction);
         String currentStatus = ServiceGo.status();
         if (!TextUtils.equals(status.getText(), currentStatus)) status.setText(currentStatus);
 
@@ -348,7 +353,12 @@ public class LibraryActivity extends AppCompatActivity {
         }
     }
     private void itemMenu(LibraryItem item) {
-        List<String> actions = new ArrayList<>(); actions.add("预览 / 编辑"); if (item.route) actions.add("启动线路移动");
+        ServiceGo.State state = ServiceGo.state();
+        List<String> actions = new ArrayList<>();
+        actions.add("预览 / 编辑");
+        if (item.route && state != ServiceGo.State.STOPPING && state != ServiceGo.State.CLEANUP_FAILED) {
+            actions.add("启动线路移动");
+        }
         actions.add("导出 GPX"); actions.add("移动到分组"); actions.add(item.pinned ? "取消置顶" : "置顶"); actions.add("上移"); actions.add("下移"); actions.add("删除");
         new AlertDialog.Builder(this).setTitle(item.name).setItems(actions.toArray(new String[0]), (d, at) -> {
             String action = actions.get(at);

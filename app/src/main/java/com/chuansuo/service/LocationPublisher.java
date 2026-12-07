@@ -2,6 +2,7 @@ package com.chuansuo.service;
 
 import java.util.EnumMap;
 import java.util.EnumSet;
+import java.util.Iterator;
 import java.util.function.BooleanSupplier;
 
 /** Tracks which test providers this service has registered and which accepted the latest update. */
@@ -82,18 +83,21 @@ final class LocationPublisher<Frame> {
         return new Result(sent.contains(Provider.GPS), sent.contains(Provider.NETWORK), !denied.isEmpty());
     }
 
-    void close() {
-        for (Provider provider : registered) {
+    boolean close() {
+        enabled.clear();
+        Iterator<Provider> providers = registered.iterator();
+        while (providers.hasNext()) {
+            Provider provider = providers.next();
             try {
                 backend.remove(provider);
+                providers.remove();
             } catch (RuntimeException e) {
                 report(provider, "remove", e);
             }
         }
-        registered.clear();
-        enabled.clear();
         denied.clear();
         failures.clear();
+        return registered.isEmpty();
     }
 
     private void report(Provider provider, String operation, RuntimeException failure) {

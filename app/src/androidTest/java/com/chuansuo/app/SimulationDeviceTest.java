@@ -9,6 +9,8 @@ import android.location.LocationManager;
 import android.os.Bundle;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.util.Log;
+import android.view.WindowManager;
 
 import androidx.core.location.LocationCompat;
 import androidx.test.core.app.ActivityScenario;
@@ -28,69 +30,149 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 import static org.junit.Assume.assumeTrue;
 
 @RunWith(AndroidJUnit4.class)
 public class SimulationDeviceTest {
+    private static final Coordinate FIRST_POSITION = new Coordinate(116.397123456789, 39.908123456789, 55);
+
     @Test
     public void fixedPositionAndReplacementReachSystemListenerWithOriginalCoordinates() throws Exception {
-        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
-        assumeTrue("Grant precise location on the device used for this test",
-                context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED);
-        assumeTrue("Enable location and select ChuanSuo as the mock location app on the test device",
-                GoUtils.isLocationEnabled(context) && GoUtils.isAllowMockLocation(context));
+        Context context = requireLocationTestDevice();
         LocationManager manager = context.getSystemService(LocationManager.class);
         BlockingQueue<Location> updates = new LinkedBlockingQueue<>();
-        LocationListener listener = new LocationListener() {
-            @Override public void onLocationChanged(Location location) { updates.offer(location); }
-            @Override public void onProviderEnabled(String provider) { }
-            @Override public void onProviderDisabled(String provider) { }
-            @Override public void onStatusChanged(String provider, int status, Bundle extras) { }
-        };
-        Coordinate first = new Coordinate(116.397123456789, 39.908123456789, 55);
         Coordinate replacement = new Coordinate(139.691712345678, 35.689512345678, 16);
 
         try (ActivityScenario<WelcomeActivity> activity = ActivityScenario.launch(WelcomeActivity.class)) {
-            manager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 0L, 0f, listener, Looper.getMainLooper());
+            LocationListener listener = listenForGps(manager, updates);
             try {
-                activity.onActivity(screen -> assertTrue(ServiceGo.startPlace(screen, first)));
-                Location initial = awaitPosition(updates, first);
-                Location repeated = awaitPosition(updates, first);
+                activity.onActivity(screen -> assertTrue(ServiceGo.startPlace(screen, FIRST_POSITION)));
+                Location initial = awaitPosition(updates, FIRST_POSITION);
+                Location repeated = awaitPosition(updates, FIRST_POSITION);
                 assertEquals(5f, initial.getAccuracy(), 0f);
                 assertTrue(repeated.getElapsedRealtimeNanos() > initial.getElapsedRealtimeNanos());
 
                 activity.onActivity(screen -> assertTrue(ServiceGo.startPlace(screen, replacement)));
                 awaitPosition(updates, replacement);
                 activity.onActivity(screen -> ServiceGo.control(screen, ServiceGo.ACTION_STOP, 0));
-                assertStopped(updates);
+                assertNoMockUpdatesAfter(updates, awaitStopped(manager));
             } finally {
-                activity.onActivity(screen -> {
-                    if (ServiceGo.isRunning() || ServiceGo.state() == ServiceGo.State.STARTING) {
-                        ServiceGo.control(screen, ServiceGo.ACTION_STOP, 0);
-                    }
-                });
                 manager.removeUpdates(listener);
+                stopActiveSimulation(context);
             }
         }
     }
 
-    private static void assertStopped(BlockingQueue<Location> updates) throws InterruptedException {
-        long deadline = SystemClock.elapsedRealtime() + 5000;
-        while (ServiceGo.state() != ServiceGo.State.IDLE && SystemClock.elapsedRealtime() < deadline) {
-            SystemClock.sleep(50);
+    @Test
+    public void stoppingSimulationRestoresFreshSystemLocation() throws Exception {
+        Context context = requireLocationTestDevice();
+        LocationManager manager = context.getSystemService(LocationManager.class);
+        BlockingQueue<Location> updates = new LinkedBlockingQueue<>();
+
+        try (ActivityScenario<WelcomeActivity> activity = ActivityScenario.launch(WelcomeActivity.class)) {
+            activity.onActivity(screen -> screen.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON));
+            LocationListener listener = listenForGps(manager, updates);
+            try {
+                assumeTrue("This test requires a fresh system GPS fix before starting simulation",
+                        awaitFreshSystemFix(updates, SystemClock.elapsedRealtimeNanos()) != null);
+
+                activity.onActivity(screen -> assertTrue(ServiceGo.startPlace(screen, FIRST_POSITION)));
+                awaitPosition(updates, FIRST_POSITION);
+                activity.onActivity(screen -> ServiceGo.control(screen, ServiceGo.ACTION_STOP, 0));
+
+                long stoppedAt = awaitStopped(manager);
+                // Renew the request on devices that keep the old subscription idle.
+                manager.removeUpdates(listener);
+                updates.clear();
+                manager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, listener, Looper.getMainLooper());
+                if (manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                    manager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 1000L, 0f, listener, Looper.getMainLooper());
+                }
+                Location restored = awaitFreshSystemFix(updates, stoppedAt);
+                assertNotNull("No fresh system location arrived after requesting location again", restored);
+                Log.i("SimulationDeviceTest", "Restored system location provider: " + restored.getProvider());
+            } finally {
+                manager.removeUpdates(listener);
+                stopActiveSimulation(context);
+            }
         }
-        assertEquals(ServiceGo.status(), ServiceGo.State.IDLE, ServiceGo.state());
-        SystemClock.sleep(250);
-        updates.clear();
-        deadline = SystemClock.elapsedRealtime() + 500;
+    }
+
+    private static Context requireLocationTestDevice() {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        assumeTrue("Grant precise location on the device used for this test",
+                context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED);
+        assumeTrue("Enable location and select ChuanSuo as the mock location app on the test device",
+                GoUtils.isLocationEnabled(context) && GoUtils.isAllowMockLocation(context));
+        return context;
+    }
+
+    private static LocationListener listenForGps(LocationManager manager, BlockingQueue<Location> updates) {
+        LocationListener listener = new LocationListener() {
+            @Override public void onLocationChanged(Location location) { updates.offer(location); }
+            @Override public void onProviderEnabled(String provider) { }
+            @Override public void onProviderDisabled(String provider) { }
+            @Override public void onStatusChanged(String provider, int status, Bundle extras) { }
+        };
+        manager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 0L, 0f, listener, Looper.getMainLooper());
+        return listener;
+    }
+
+    private static void stopActiveSimulation(Context context) {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+            ServiceGo.State state = ServiceGo.state();
+            if (ServiceGo.isRunning() || state == ServiceGo.State.STARTING || state == ServiceGo.State.CLEANUP_FAILED) {
+                ServiceGo.control(context, ServiceGo.ACTION_STOP, 0);
+            }
+        });
+    }
+
+    private static long awaitStopped(LocationManager manager) {
+        long deadline = SystemClock.elapsedRealtime() + 5000;
+        ServiceGo.State state = ServiceGo.state();
+        while (state != ServiceGo.State.IDLE && state != ServiceGo.State.CLEANUP_FAILED
+                && SystemClock.elapsedRealtime() < deadline) {
+            SystemClock.sleep(50);
+            state = ServiceGo.state();
+        }
+        assertEquals(ServiceGo.status(), ServiceGo.State.IDLE, state);
+        long stoppedAt = SystemClock.elapsedRealtimeNanos();
+        for (String provider : new String[]{LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER}) {
+            Location last = manager.getLastKnownLocation(provider);
+            assertFalse("The last location for " + provider + " was still simulated after stopping",
+                    last != null && LocationCompat.isMock(last));
+        }
+        return stoppedAt;
+    }
+
+    private static void assertNoMockUpdatesAfter(BlockingQueue<Location> updates, long stoppedAt)
+            throws InterruptedException {
+        long deadline = SystemClock.elapsedRealtime() + 750;
         long remaining;
         while ((remaining = deadline - SystemClock.elapsedRealtime()) > 0) {
             Location location = updates.poll(remaining, TimeUnit.MILLISECONDS);
             if (location == null) break;
-            assertFalse("Received a mock update after stopping", LocationCompat.isMock(location));
+            if (location.getElapsedRealtimeNanos() >= stoppedAt) {
+                assertFalse("Received a new mock update after stopping", LocationCompat.isMock(location));
+            }
         }
+    }
+
+    private static Location awaitFreshSystemFix(BlockingQueue<Location> updates, long cutoffNanos)
+            throws InterruptedException {
+        long deadline = SystemClock.elapsedRealtime() + TimeUnit.SECONDS.toMillis(45);
+        long remaining;
+        while ((remaining = deadline - SystemClock.elapsedRealtime()) > 0) {
+            Location location = updates.poll(remaining, TimeUnit.MILLISECONDS);
+            if (location == null) break;
+            if (location.getElapsedRealtimeNanos() >= cutoffNanos && !LocationCompat.isMock(location)) {
+                return location;
+            }
+        }
+        return null;
     }
 
     private static Location awaitPosition(BlockingQueue<Location> updates, Coordinate expected)

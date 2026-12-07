@@ -18,6 +18,7 @@
     <string name="map_start_simulation">开始模拟</string>
     <string name="map_simulated_coordinates">模拟坐标　纬度 %1$.6f，经度 %2$.6f</string>
     <string name="map_stop_simulation">停止模拟</string>
+    <string name="simulation_retry_stop">重试停止</string>
     <string name="map_simulating">模拟中</string>
     <string name="map_route_playing">线路播放中</string>
     <string name="map_route_paused">线路已暂停</string>
