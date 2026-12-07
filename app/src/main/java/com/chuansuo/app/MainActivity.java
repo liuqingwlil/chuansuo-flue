@@ -98,11 +98,11 @@ import java.util.Locale;
 import java.util.Map;
 
 import com.chuansuo.model.Coordinate;
-import com.chuansuo.service.ServiceGo;
+import com.chuansuo.service.LocationSimulationService;
 import com.chuansuo.database.DataBaseHistoryLocation;
 import com.chuansuo.database.DataBaseHistorySearch;
 import com.chuansuo.utils.ShareUtils;
-import com.chuansuo.utils.GoUtils;
+import com.chuansuo.utils.AppUtils;
 import com.chuansuo.utils.MapCoordinates;
 import com.chuansuo.utils.MapSettings;
 
@@ -115,6 +115,7 @@ import okhttp3.OkHttpClient;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
 
+/** 显示地图与模拟定位面板，通过服务读取模拟状态和控制摇杆。开发：YH（定位服务引用调整） */
 public class MainActivity extends BaseActivity implements SensorEventListener {
     private static final int LOCATION_PERMISSION_REQUEST = 93;
     /* 对外 */
@@ -160,7 +161,7 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
     private float mCurrentDirection = 0.0f;
     private boolean isFirstLoc = true; // 是否首次定位
     private boolean isServiceBound;
-    private ServiceGo.ServiceGoBinder mServiceBinder;
+    private LocationSimulationService.SimulationBinder mServiceBinder;
     private ServiceConnection mConnection;
     private Button mButtonStart;
     private Button mJoystickButton;
@@ -255,7 +256,7 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
         mConnection = new ServiceConnection() {
             @Override
             public void onServiceConnected(ComponentName name, IBinder service) {
-                mServiceBinder = (ServiceGo.ServiceGoBinder) service;
+                mServiceBinder = (LocationSimulationService.SimulationBinder) service;
                 updateSimulationDock();
             }
 
@@ -407,7 +408,7 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
                     searchMessage.setVisibility(View.GONE);
                     searchView.clearFocus();
                 } catch (Exception e) {
-                    GoUtils.DisplayToast(MainActivity.this, getResources().getString(R.string.app_error_search));
+                    AppUtils.DisplayToast(MainActivity.this, getResources().getString(R.string.app_error_search));
                     XLog.d(getResources().getString(R.string.app_error_search));
                 }
 
@@ -514,14 +515,14 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
                 Intent intent = new Intent(MainActivity.this, SettingsActivity.class);
                 startActivity(intent);
             } else if (BuildConfig.DEBUG && id == R.id.nav_dev) {
-                if (!GoUtils.isDeveloperOptionsEnabled(this)) {
-                    GoUtils.DisplayToast(this, getResources().getString(R.string.app_error_dev));
+                if (!AppUtils.isDeveloperOptionsEnabled(this)) {
+                    AppUtils.DisplayToast(this, getResources().getString(R.string.app_error_dev));
                 } else {
                     try {
                         Intent intent = new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS);
                         startActivity(intent);
                     } catch (Exception e) {
-                        GoUtils.DisplayToast(this, getResources().getString(R.string.app_error_dev));
+                        AppUtils.DisplayToast(this, getResources().getString(R.string.app_error_dev));
                     }
                 }
             } else if (id == R.id.nav_update) {
@@ -541,7 +542,7 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
         // 直接获取第 0 个头部视图
         View headerView = mNavigationView.getHeaderView(0);
         TextView app_version = headerView.findViewById(R.id.app_version);
-        app_version.setText(getString(R.string.map_nav_signature, getString(R.string.app_author), GoUtils.getVersionName(this)));
+        app_version.setText(getString(R.string.map_nav_signature, getString(R.string.app_author), AppUtils.getVersionName(this)));
     }
 
     private void shareDiagnosticLog() {
@@ -549,19 +550,19 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
             ShareUtils.shareFile(this, DiagnosticReport.create(this), "text/plain",
                     getString(R.string.nav_menu_feedback));
         } catch (IOException | IllegalArgumentException | android.content.ActivityNotFoundException e) {
-            GoUtils.DisplayToast(this, getString(R.string.log_share_failed));
+            AppUtils.DisplayToast(this, getString(R.string.log_share_failed));
         }
     }
 
     private void openProjectUrl(String url) {
         if (url.isEmpty()) {
-            GoUtils.DisplayToast(this, getString(R.string.update_not_configured));
+            AppUtils.DisplayToast(this, getString(R.string.update_not_configured));
             return;
         }
         try {
             startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
         } catch (android.content.ActivityNotFoundException e) {
-            GoUtils.DisplayToast(this, getString(R.string.setting_project_no_browser));
+            AppUtils.DisplayToast(this, getString(R.string.setting_project_no_browser));
         }
     }
 
@@ -677,7 +678,7 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
             startDeviceLocation();
         } else {
             centerOnNextLocation = false;
-            GoUtils.DisplayToast(this, getString(R.string.app_error_permission));
+            AppUtils.DisplayToast(this, getString(R.string.app_error_permission));
         }
     }
 
@@ -687,8 +688,8 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
             requestDeviceLocationPermission();
             return;
         }
-        if (!GoUtils.isLocationEnabled(this)) {
-            GoUtils.showEnableGpsDialog(this);
+        if (!AppUtils.isLocationEnabled(this)) {
+            AppUtils.showEnableGpsDialog(this);
             return;
         }
         if (hasCurrentLocation && deviceLocationStatus == 0) {
@@ -703,7 +704,7 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
     }
 
     private void startDeviceLocation() {
-        if (deviceLocationActive || !hasDeviceLocationPermission() || !GoUtils.isLocationEnabled(this)) return;
+        if (deviceLocationActive || !hasDeviceLocationPermission() || !AppUtils.isLocationEnabled(this)) return;
         try {
             if (mLocClient == null) {
                 mLocClient = new LocationClient(this);
@@ -864,7 +865,7 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
             String lngText = longitude.getText().toString().trim();
             String latText = latitude.getText().toString().trim();
             if (lngText.isEmpty() || latText.isEmpty()) {
-                GoUtils.DisplayToast(this, getString(R.string.app_error_input));
+                AppUtils.DisplayToast(this, getString(R.string.app_error_input));
                 return;
             }
             double lng;
@@ -873,7 +874,7 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
                 lng = Double.parseDouble(lngText);
                 lat = Double.parseDouble(latText);
             } catch (NumberFormatException e) {
-                GoUtils.DisplayToast(this, getString(R.string.app_error_input));
+                AppUtils.DisplayToast(this, getString(R.string.app_error_input));
                 return;
             }
             if (!Double.isFinite(lng) || Math.abs(lng) > 180.0) {
@@ -886,11 +887,11 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
             }
             try {
                 Coordinate point = baidu.isChecked()
-                        ? MapCoordinates.fromBaidu(lng, lat, ServiceGo.DEFAULT_ALT)
-                        : new Coordinate(lng, lat, ServiceGo.DEFAULT_ALT);
+                        ? MapCoordinates.fromBaidu(lng, lat, LocationSimulationService.DEFAULT_ALT)
+                        : new Coordinate(lng, lat, LocationSimulationService.DEFAULT_ALT);
                 setSelectedPoint(MapCoordinates.toMap(point), point);
             } catch (IllegalArgumentException error) {
-                GoUtils.DisplayToast(this, getString(R.string.app_error_input));
+                AppUtils.DisplayToast(this, getString(R.string.app_error_input));
                 return;
             }
             mMarkName = getString(R.string.map_manual_position);
@@ -910,7 +911,7 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
     }
 
     private static void selectMapPoint(LatLng mapPoint) {
-        setSelectedPoint(mapPoint, MapCoordinates.fromMap(mapPoint, ServiceGo.DEFAULT_ALT));
+        setSelectedPoint(mapPoint, MapCoordinates.fromMap(mapPoint, LocationSimulationService.DEFAULT_ALT));
     }
 
     //标定选择的位置
@@ -973,11 +974,11 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
         mPointBaidu = findViewById(R.id.poi_coordinates_baidu);
 
         mButtonStart.setOnClickListener(v -> {
-            ServiceGo.State state = ServiceGo.state();
-            if (state == ServiceGo.State.STOPPING) return;
-            if (ServiceGo.isRunning() || state == ServiceGo.State.STARTING || state == ServiceGo.State.CLEANUP_FAILED) {
+            LocationSimulationService.State state = LocationSimulationService.state();
+            if (state == LocationSimulationService.State.STOPPING) return;
+            if (LocationSimulationService.isRunning() || state == LocationSimulationService.State.STARTING || state == LocationSimulationService.State.CLEANUP_FAILED) {
                 pendingLocation = null;
-                ServiceGo.control(this, ServiceGo.ACTION_STOP, 0);
+                LocationSimulationService.control(this, LocationSimulationService.ACTION_STOP, 0);
                 updateSimulationDock();
             } else {
                 startOrMoveToSelectedPoint(v);
@@ -986,13 +987,13 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
         mUsePoint.setOnClickListener(this::startOrMoveToSelectedPoint);
         mJoystickButton.setOnClickListener(v -> {
             if (mServiceBinder == null) {
-                GoUtils.DisplayToast(this, "模拟服务正在连接，请稍后再试");
+                AppUtils.DisplayToast(this, "模拟服务正在连接，请稍后再试");
                 return;
             }
             mServiceBinder.setJoystickVisible(this, !mServiceBinder.isJoystickVisible());
             updateSimulationDock();
         });
-        mPauseButton.setOnClickListener(v -> ServiceGo.control(this, ServiceGo.ACTION_TOGGLE, 0));
+        mPauseButton.setOnClickListener(v -> LocationSimulationService.control(this, LocationSimulationService.ACTION_TOGGLE, 0));
 
         Button save = findViewById(R.id.poi_save);
         Button copy = findViewById(R.id.poi_copy);
@@ -1006,7 +1007,7 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
             if (mMarkWgs == null) return;
             ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
             clipboard.setPrimaryClip(ClipData.newPlainText(getString(R.string.input_position_gps), selectedCoordinateText()));
-            GoUtils.DisplayToast(this, getString(R.string.app_location_copy));
+            AppUtils.DisplayToast(this, getString(R.string.app_location_copy));
         });
         share.setOnClickListener(v -> {
             if (mMarkWgs != null) ShareUtils.shareText(this, getString(R.string.map_share), selectedCoordinateText());
@@ -1036,22 +1037,22 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
 
     private void updateSimulationDock() {
         if (mButtonStart == null) return;
-        ServiceGo.State state = ServiceGo.state();
-        boolean running = ServiceGo.isRunning();
-        boolean pending = state == ServiceGo.State.STARTING;
-        boolean stopping = state == ServiceGo.State.STOPPING;
-        boolean cleanupFailed = state == ServiceGo.State.CLEANUP_FAILED;
+        LocationSimulationService.State state = LocationSimulationService.state();
+        boolean running = LocationSimulationService.isRunning();
+        boolean pending = state == LocationSimulationService.State.STARTING;
+        boolean stopping = state == LocationSimulationService.State.STOPPING;
+        boolean cleanupFailed = state == LocationSimulationService.State.CLEANUP_FAILED;
         boolean active = running || pending;
-        boolean showSimulationStatus = active || stopping || cleanupFailed || state == ServiceGo.State.FAILED;
-        Coordinate current = ServiceGo.currentPosition();
+        boolean showSimulationStatus = active || stopping || cleanupFailed || state == LocationSimulationService.State.FAILED;
+        Coordinate current = LocationSimulationService.currentPosition();
         completePendingLocation(active, current);
-        boolean route = ServiceGo.hasActiveRoute();
-        boolean paused = route && ServiceGo.isActiveRoutePaused();
-        boolean finished = route && ServiceGo.isActiveRouteFinished();
+        boolean route = LocationSimulationService.hasActiveRoute();
+        boolean paused = route && LocationSimulationService.isActiveRoutePaused();
+        boolean finished = route && LocationSimulationService.isActiveRouteFinished();
         boolean selected = mMarkWgs != null;
 
         if (running && !isServiceBound && mConnection != null) {
-            isServiceBound = bindService(new Intent(this, ServiceGo.class), mConnection, 0);
+            isServiceBound = bindService(new Intent(this, LocationSimulationService.class), mConnection, 0);
         } else if (!running && !pending && isServiceBound) {
             unbindService(mConnection);
             isServiceBound = false;
@@ -1078,7 +1079,7 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
         if (stopping || cleanupFailed) dockTitle = R.string.map_simulation_title;
         updateText(mDockTitle, getString(dockTitle));
         if (showSimulationStatus) {
-            updateText(mDockStatus, ServiceGo.status());
+            updateText(mDockStatus, LocationSimulationService.status());
         } else if (deviceLocationStatus != 0) {
             String status = getString(deviceLocationStatus);
             if (hasCurrentLocation && deviceLocationStatus != R.string.map_last_device_location) {
@@ -1103,7 +1104,7 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
         mJoystickButton.setVisibility(running && !route ? View.VISIBLE : View.GONE);
         updateText(mPauseButton, getString(paused ? R.string.map_resume : R.string.map_pause));
         mPauseButton.setVisibility(route && !finished ? View.VISIBLE : View.GONE);
-        Double routeProgress = ServiceGo.activeRouteProgress();
+        Double routeProgress = LocationSimulationService.activeRouteProgress();
         mRouteProgress.setVisibility(routeProgress == null ? View.GONE : View.VISIBLE);
         if (routeProgress != null) mRouteProgress.setProgress((int) Math.round(routeProgress * 100));
         mPointDetail.setVisibility(selected ? View.VISIBLE : View.GONE);
@@ -1129,8 +1130,8 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
             return;
         }
         boolean location = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
-        boolean gps = GoUtils.isLocationEnabled(this);
-        boolean mock = GoUtils.isAllowMockLocation(this);
+        boolean gps = AppUtils.isLocationEnabled(this);
+        boolean mock = AppUtils.isAllowMockLocation(this);
         if (!location || !gps || !mock) {
             showSimulationPermissions(location, gps, mock);
             return;
@@ -1144,8 +1145,8 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
             // Use the selected point's altitude if the saved preference is invalid.
         }
         Coordinate point = new Coordinate(mMarkWgs.longitude, mMarkWgs.latitude, altitude);
-        if (ServiceGo.startPlace(this, point)) {
-            pendingLocation = new PendingLocation(ServiceGo.requestId(), point, mMarkLatLngMap, mMarkName);
+        if (LocationSimulationService.startPlace(this, point)) {
+            pendingLocation = new PendingLocation(LocationSimulationService.requestId(), point, mMarkLatLngMap, mMarkName);
         }
         updateSimulationDock();
     }
@@ -1153,7 +1154,7 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
     private void completePendingLocation(boolean active, Coordinate current) {
         PendingLocation submission = pendingLocation;
         if (submission == null) return;
-        if (submission.requestId != ServiceGo.requestId() || !active) {
+        if (submission.requestId != LocationSimulationService.requestId() || !active) {
             pendingLocation = null;
             return;
         }
@@ -1217,7 +1218,7 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
         try {
             startActivity(new Intent(action, data));
         } catch (android.content.ActivityNotFoundException e) {
-            GoUtils.DisplayToast(this, getString(R.string.map_permission_unavailable));
+            AppUtils.DisplayToast(this, getString(R.string.map_permission_unavailable));
         }
     }
 
@@ -1278,7 +1279,7 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
         values.put(DataBaseHistoryLocation.DB_COLUMN_LONGITUDE_CUSTOM, Double.toString(mapPoint.longitude));
         values.put(DataBaseHistoryLocation.DB_COLUMN_LATITUDE_CUSTOM, Double.toString(mapPoint.latitude));
         DataBaseHistoryLocation.saveHistoryLocation(mLocationHistoryDB, values);
-        if (MapSettings.apiKey(this).isEmpty() || !GoUtils.isNetworkAvailable(this)) return;
+        if (MapSettings.apiKey(this).isEmpty() || !AppUtils.isNetworkAvailable(this)) return;
 
         GeoCoder coder = GeoCoder.newInstance();
         historyGeocoders.add(coder);
@@ -1363,10 +1364,10 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
                     Coordinate point = MapCoordinates.fromStored(
                             (String) record.get(DataBaseHistorySearch.DB_COLUMN_LONGITUDE_WGS84),
                             (String) record.get(DataBaseHistorySearch.DB_COLUMN_LATITUDE_WGS84),
-                            lng, lat, ServiceGo.DEFAULT_ALT);
+                            lng, lat, LocationSimulationService.DEFAULT_ALT);
                     setSelectedPoint(MapCoordinates.toMap(point), point);
                 } catch (IllegalArgumentException error) {
-                    GoUtils.DisplayToast(this, getString(R.string.app_error_location));
+                    AppUtils.DisplayToast(this, getString(R.string.app_error_location));
                     return;
                 }
                 MapStatusUpdate mapstatusupdate = MapStatusUpdateFactory.newLatLng(mMarkLatLngMap);
@@ -1393,7 +1394,7 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
                 try {
                     searchView.setQuery(searchKey, true);
                 } catch (Exception e) {
-                    GoUtils.DisplayToast(this, getResources().getString(R.string.app_error_search));
+                    AppUtils.DisplayToast(this, getResources().getString(R.string.app_error_search));
                     XLog.e(getResources().getString(R.string.app_error_search));
                 }
             } else {
@@ -1412,7 +1413,7 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
                             showSearchHistory();
                         } catch (Exception e) {
                             XLog.e("ERROR: delete database error");
-                            GoUtils.DisplayToast(MainActivity.this,getResources().getString(R.string.history_delete_error));
+                            AppUtils.DisplayToast(MainActivity.this,getResources().getString(R.string.history_delete_error));
                         }
                     })
                     .setNegativeButton("取消",
@@ -1444,7 +1445,7 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
         if (BuildConfig.DEBUG) return;
         String endpoint = ProjectIdentity.latestReleaseApiUrl();
         if (endpoint.isEmpty()) {
-            if (manual) GoUtils.DisplayToast(this, getString(R.string.update_not_configured));
+            if (manual) AppUtils.DisplayToast(this, getString(R.string.update_not_configured));
             return;
         }
         updateRequestedByUser |= manual;
@@ -1480,24 +1481,24 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
         updateRequestedByUser = false;
         if (isFinishing() || isDestroyed()) return;
         if (release == null) {
-            if (manual) GoUtils.DisplayToast(this, getString(R.string.update_unavailable));
+            if (manual) AppUtils.DisplayToast(this, getString(R.string.update_unavailable));
             return;
         }
 
         try {
             String tag = release.getString("tag_name");
             if (ReleaseUpdate.compareVersions(tag, BuildConfig.VERSION_NAME) <= 0) {
-                if (manual) GoUtils.DisplayToast(this, getString(R.string.update_last));
+                if (manual) AppUtils.DisplayToast(this, getString(R.string.update_last));
                 return;
             }
             String downloadUrl = ReleaseUpdate.standardDownloadUrl(release, ProjectIdentity.homeUrl());
             if (downloadUrl.isEmpty()) {
-                if (manual) GoUtils.DisplayToast(this, getString(R.string.update_no_apk));
+                if (manual) AppUtils.DisplayToast(this, getString(R.string.update_no_apk));
                 return;
             }
             showUpdateDialog(release, tag, downloadUrl);
         } catch (JSONException | IllegalArgumentException e) {
-            if (manual) GoUtils.DisplayToast(this, getString(R.string.update_unavailable));
+            if (manual) AppUtils.DisplayToast(this, getString(R.string.update_unavailable));
         }
     }
 

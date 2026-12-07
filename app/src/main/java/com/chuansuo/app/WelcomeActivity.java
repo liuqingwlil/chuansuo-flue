@@ -13,8 +13,9 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.Toolbar;
 import androidx.preference.PreferenceManager;
 
-import com.chuansuo.utils.GoUtils;
+import com.chuansuo.utils.AppUtils;
 
+/** 显示首次启动的协议和隐私确认，并在确认后进入地图。开发：YH（工具类引用调整） */
 public class WelcomeActivity extends AppCompatActivity {
     private SharedPreferences preferences;
     private CheckBox checkBox;
@@ -44,7 +45,7 @@ public class WelcomeActivity extends AppCompatActivity {
         checkBox.setOnCheckedChangeListener((button, checked) -> {
             if (renderingConsent) return;
             if (checked && !hasConsent()) {
-                GoUtils.DisplayToast(this, getString(R.string.app_error_read));
+                AppUtils.DisplayToast(this, getString(R.string.app_error_read));
                 renderConsent();
             } else if (!checked) {
                 agreementAccepted = false;
@@ -56,7 +57,7 @@ public class WelcomeActivity extends AppCompatActivity {
 
     private void startMainActivity() {
         if (!hasConsent()) {
-            GoUtils.DisplayToast(this, getString(R.string.app_error_agreement));
+            AppUtils.DisplayToast(this, getString(R.string.app_error_agreement));
             return;
         }
         ((ChuanSuoApplication) getApplication()).initializeMapSdkIfConsented();

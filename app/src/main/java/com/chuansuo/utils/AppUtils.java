@@ -26,7 +26,12 @@ import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
 
-public class GoUtils {
+/**
+ * 提供应用各模块共用的系统状态检查、设置入口和界面提示。
+ * 开发：YH（命名与注释整理）
+ */
+public class AppUtils {
+    /** 检查系统是否已开启开发者选项。 */
     public static boolean isDeveloperOptionsEnabled(Context context) {
         return Settings.Global.getInt(
                 context.getContentResolver(),
@@ -35,9 +40,8 @@ public class GoUtils {
         ) == 1;
     }
 
-    // WIFI是否可用
+    /** 检查当前活动网络是否为 Wi-Fi。 */
     public static boolean isWifiConnected(Context context) {
-        // 从 API 29 开始，NetworkInfo 被标记为过时，这里更换新方法
         ConnectivityManager connectivityManager = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
         Network nw = connectivityManager.getActiveNetwork();
         if (nw == null) {
@@ -47,14 +51,14 @@ public class GoUtils {
         return actNw != null && (actNw.hasTransport(NetworkCapabilities.TRANSPORT_WIFI));
     }
 
+    /** 读取设备的 Wi-Fi 开关状态。 */
     public static boolean isWifiEnabled(Context context) {
         WifiManager wifiManager = (WifiManager) context.getSystemService(Context.WIFI_SERVICE);
         return wifiManager.isWifiEnabled();
     }
 
-    //MOBILE网络是否可用
+    /** 检查当前活动网络是否为移动数据网络。 */
     public static boolean isMobileConnected(Context context) {
-        // 从 API 29 开始，NetworkInfo 被标记为过时，这里更换新方法
         ConnectivityManager connectivityManager = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
         Network nw = connectivityManager.getActiveNetwork();
         if (nw == null) {
@@ -64,9 +68,8 @@ public class GoUtils {
         return actNw != null && (actNw.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR));
     }
 
-    // 断是否有网络连接，但是如果该连接的网络无法上网，也会返回true
+    /** 检查是否存在受支持类型的活动网络。该检查仅依据连接类型。 */
     public static boolean isNetworkConnected(Context context) {
-        // 从 API 29 开始，NetworkInfo 被标记为过时，这里更换新方法
         ConnectivityManager connectivityManager = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
         Network nw = connectivityManager.getActiveNetwork();
         if (nw == null) return false;
@@ -74,17 +77,18 @@ public class GoUtils {
         return actNw != null && (actNw.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || actNw.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) || actNw.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) || actNw.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH));
     }
 
-    //网络是否可用
+    /** 检查应用当前是否有 Wi-Fi 或移动数据连接。 */
     public static boolean isNetworkAvailable(Context context) {
         return ((isWifiConnected(context) || isMobileConnected(context)) && isNetworkConnected(context));
     }
 
-    //判断GPS是否打开
+    /** 检查系统 GPS 定位提供程序是否已启用。 */
     public static  boolean isGpsOpened(Context context) {
         LocationManager locationManager = (LocationManager) context.getSystemService(Context.LOCATION_SERVICE);
         return locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER);
     }
 
+    /** 读取设备的系统定位状态，在较早的系统上检查 GPS 和网络定位。 */
     public static boolean isLocationEnabled(Context context) {
         LocationManager manager = context.getSystemService(LocationManager.class);
         if (manager == null) return false;
@@ -93,6 +97,7 @@ public class GoUtils {
                 || manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER);
     }
 
+    /** 检查 Android 是否已授予当前应用模拟定位权限。 */
     public static boolean isAllowMockLocation(Context context) {
         AppOpsManager appOps = context.getSystemService(AppOpsManager.class);
         if (appOps == null) return false;
@@ -100,11 +105,7 @@ public class GoUtils {
                 Process.myUid(), context.getPackageName()) == AppOpsManager.MODE_ALLOWED;
     }
 
-    /**
-     * [获取应用程序版本名称]
-     * @param context context
-     * @return 当前应用的版本名称
-     */
+    /** 查询当前安装版本的名称，查询失败时返回 {@code null}。 */
     public static synchronized String getVersionName(Context context) {
         try {
             PackageManager packageManager = context.getPackageManager();
@@ -121,11 +122,7 @@ public class GoUtils {
         return null;
     }
 
-    /**
-     * 获取App的名称
-     * @param context 上下文
-     * @return 名称
-     */
+    /** 读取当前应用的显示名称，找不到包信息时返回 {@code null}。 */
     public static String getAppName(Context context) {
         PackageManager pm = context.getPackageManager();
         //获取包信息
@@ -141,6 +138,7 @@ public class GoUtils {
         return null;
     }
 
+    /** 将秒级时间戳格式化为本地时间，缺省值返回空字符串。 */
     public static  String timeStamp2Date(String seconds) {
         if (seconds == null || seconds.isEmpty() || seconds.equals("null")) {
             return "";
@@ -151,7 +149,7 @@ public class GoUtils {
         return sdf.format(new Date(Long.parseLong(seconds + "000")));
     }
 
-    //提醒开启位置模拟的弹框
+    /** 提示用户前往开发者选项授权模拟定位。 */
     public static  void showEnableMockLocationDialog(Context context) {
         new AlertDialog.Builder(context)
                 .setTitle("启用位置模拟")//这里是表头的内容
@@ -170,12 +168,13 @@ public class GoUtils {
                 .show();
     }
 
+    /** 构造当前应用的系统悬浮窗权限设置入口。 */
     public static Intent overlaySettingsIntent(Context context) {
         return new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + context.getPackageName()))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
     }
 
-    //提醒开启悬浮窗的弹框
+    /** 提示用户开启悬浮窗权限，有界面上下文时提供设置入口。 */
     public static  void showEnableFloatWindowDialog(Context context) {
         if (!(context instanceof Activity)) {
             DisplayToast(context, "请在系统设置中允许穿梭显示悬浮窗");
@@ -197,7 +196,7 @@ public class GoUtils {
                 .show();
     }
 
-    //显示开启GPS的提示
+    /** 提示用户前往系统设置开启定位服务。 */
     public static  void showEnableGpsDialog(Context context) {
         new AlertDialog.Builder(context)
                 .setTitle("启用定位服务")//这里是表头的内容
@@ -216,7 +215,7 @@ public class GoUtils {
                 .show();
     }
 
-    // 提醒开启位置模拟的弹框
+    /** 显示 Wi-Fi 状态提示并提供系统设置入口。 */
     public static  void showDisableWifiDialog(Context context) {
         new AlertDialog.Builder(context)
                 .setTitle("警告")
@@ -234,36 +233,44 @@ public class GoUtils {
                 .show();
     }
 
+    /** 按应用统一的时长和位置显示简短提示。 */
     public static  void DisplayToast(Context context, String str) {
         Toast toast = Toast.makeText(context, str, Toast.LENGTH_LONG);
         toast.setGravity(Gravity.TOP, 0, 100);
         toast.show();
     }
 
-    /* 计数器类 */
+    /** 将倒计时的剩余时间和结束事件转交给调用方。 */
     public static class TimeCount extends CountDownTimer {
         private TimeCountListener mListener;
 
+        /** 使用毫秒为单位配置总时长和回调间隔。 */
         public TimeCount(long millisInFuture, long countDownInterval) {
-            super(millisInFuture, countDownInterval);//参数依次为总时长,和计时的时间间隔
+            super(millisInFuture, countDownInterval);
         }
 
+        /** 通知监听器倒计时已结束。 */
         @Override
-        public void onFinish() {//计时完毕时触发
+        public void onFinish() {
             mListener.onFinish();
         }
 
+        /** 通知监听器距离结束还有多少毫秒。 */
         @Override
-        public void onTick(long millisUntilFinished) { //计时过程显示
+        public void onTick(long millisUntilFinished) {
             mListener.onTick(millisUntilFinished);
         }
 
+        /** 设置接收剩余时间及结束事件的监听器。 */
         public void setListener(TimeCountListener mListener) {
             this.mListener = mListener;
         }
 
+        /** 接收倒计时进度和结束事件。 */
         public interface TimeCountListener {
+            /** 接收当前剩余的毫秒数。 */
             void onTick(long millisUntilFinished);
+            /** 处理倒计时结束事件。 */
             void onFinish();
         }
     }

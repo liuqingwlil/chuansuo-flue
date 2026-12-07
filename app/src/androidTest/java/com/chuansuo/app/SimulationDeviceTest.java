@@ -18,8 +18,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 
 import com.chuansuo.model.Coordinate;
-import com.chuansuo.service.ServiceGo;
-import com.chuansuo.utils.GoUtils;
+import com.chuansuo.service.LocationSimulationService;
+import com.chuansuo.utils.AppUtils;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -35,6 +35,7 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 import static org.junit.Assume.assumeTrue;
 
+/** 使用系统定位监听器验证模拟位置发布和停止后的真实定位恢复。开发：YH（定位服务引用调整） */
 @RunWith(AndroidJUnit4.class)
 public class SimulationDeviceTest {
     private static final Coordinate FIRST_POSITION = new Coordinate(116.397123456789, 39.908123456789, 55);
@@ -49,15 +50,15 @@ public class SimulationDeviceTest {
         try (ActivityScenario<WelcomeActivity> activity = ActivityScenario.launch(WelcomeActivity.class)) {
             LocationListener listener = listenForGps(manager, updates);
             try {
-                activity.onActivity(screen -> assertTrue(ServiceGo.startPlace(screen, FIRST_POSITION)));
+                activity.onActivity(screen -> assertTrue(LocationSimulationService.startPlace(screen, FIRST_POSITION)));
                 Location initial = awaitPosition(updates, FIRST_POSITION);
                 Location repeated = awaitPosition(updates, FIRST_POSITION);
                 assertEquals(5f, initial.getAccuracy(), 0f);
                 assertTrue(repeated.getElapsedRealtimeNanos() > initial.getElapsedRealtimeNanos());
 
-                activity.onActivity(screen -> assertTrue(ServiceGo.startPlace(screen, replacement)));
+                activity.onActivity(screen -> assertTrue(LocationSimulationService.startPlace(screen, replacement)));
                 awaitPosition(updates, replacement);
-                activity.onActivity(screen -> ServiceGo.control(screen, ServiceGo.ACTION_STOP, 0));
+                activity.onActivity(screen -> LocationSimulationService.control(screen, LocationSimulationService.ACTION_STOP, 0));
                 assertNoMockUpdatesAfter(updates, awaitStopped(manager));
             } finally {
                 manager.removeUpdates(listener);
@@ -79,12 +80,12 @@ public class SimulationDeviceTest {
                 assumeTrue("This test requires a fresh system GPS fix before starting simulation",
                         awaitFreshSystemFix(updates, SystemClock.elapsedRealtimeNanos()) != null);
 
-                activity.onActivity(screen -> assertTrue(ServiceGo.startPlace(screen, FIRST_POSITION)));
+                activity.onActivity(screen -> assertTrue(LocationSimulationService.startPlace(screen, FIRST_POSITION)));
                 awaitPosition(updates, FIRST_POSITION);
-                activity.onActivity(screen -> ServiceGo.control(screen, ServiceGo.ACTION_STOP, 0));
+                activity.onActivity(screen -> LocationSimulationService.control(screen, LocationSimulationService.ACTION_STOP, 0));
 
                 long stoppedAt = awaitStopped(manager);
-                // Renew the request on devices that keep the old subscription idle.
+                // 部分设备停止模拟后不会自动恢复原订阅，重新请求系统定位以验证恢复。
                 manager.removeUpdates(listener);
                 updates.clear();
                 manager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, listener, Looper.getMainLooper());
@@ -106,7 +107,7 @@ public class SimulationDeviceTest {
         assumeTrue("Grant precise location on the device used for this test",
                 context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED);
         assumeTrue("Enable location and select ChuanSuo as the mock location app on the test device",
-                GoUtils.isLocationEnabled(context) && GoUtils.isAllowMockLocation(context));
+                AppUtils.isLocationEnabled(context) && AppUtils.isAllowMockLocation(context));
         return context;
     }
 
@@ -123,22 +124,22 @@ public class SimulationDeviceTest {
 
     private static void stopActiveSimulation(Context context) {
         InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
-            ServiceGo.State state = ServiceGo.state();
-            if (ServiceGo.isRunning() || state == ServiceGo.State.STARTING || state == ServiceGo.State.CLEANUP_FAILED) {
-                ServiceGo.control(context, ServiceGo.ACTION_STOP, 0);
+            LocationSimulationService.State state = LocationSimulationService.state();
+            if (LocationSimulationService.isRunning() || state == LocationSimulationService.State.STARTING || state == LocationSimulationService.State.CLEANUP_FAILED) {
+                LocationSimulationService.control(context, LocationSimulationService.ACTION_STOP, 0);
             }
         });
     }
 
     private static long awaitStopped(LocationManager manager) {
         long deadline = SystemClock.elapsedRealtime() + 5000;
-        ServiceGo.State state = ServiceGo.state();
-        while (state != ServiceGo.State.IDLE && state != ServiceGo.State.CLEANUP_FAILED
+        LocationSimulationService.State state = LocationSimulationService.state();
+        while (state != LocationSimulationService.State.IDLE && state != LocationSimulationService.State.CLEANUP_FAILED
                 && SystemClock.elapsedRealtime() < deadline) {
             SystemClock.sleep(50);
-            state = ServiceGo.state();
+            state = LocationSimulationService.state();
         }
-        assertEquals(ServiceGo.status(), ServiceGo.State.IDLE, state);
+        assertEquals(LocationSimulationService.status(), LocationSimulationService.State.IDLE, state);
         long stoppedAt = SystemClock.elapsedRealtimeNanos();
         for (String provider : new String[]{LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER}) {
             Location last = manager.getLastKnownLocation(provider);
@@ -189,7 +190,7 @@ public class SimulationDeviceTest {
                 return position;
             }
         }
-        fail("System GPS listener did not receive the exact mock position. " + ServiceGo.status());
+        fail("System GPS listener did not receive the exact mock position. " + LocationSimulationService.status());
         return null;
     }
 }

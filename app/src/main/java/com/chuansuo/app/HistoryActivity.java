@@ -36,11 +36,12 @@ import java.time.format.DateTimeFormatter;
 import com.baidu.mapapi.model.LatLng;
 import com.chuansuo.database.DataBaseHistoryLocation;
 import com.chuansuo.model.Coordinate;
-import com.chuansuo.service.ServiceGo;
-import com.chuansuo.utils.GoUtils;
+import com.chuansuo.service.LocationSimulationService;
+import com.chuansuo.utils.AppUtils;
 import com.chuansuo.utils.HistoryPolicy;
 import com.chuansuo.utils.MapCoordinates;
 
+/** 展示和管理历史模拟位置，沿用定位服务的默认海拔。开发：YH（定位服务引用调整） */
 public class HistoryActivity extends BaseActivity {
     public static final String KEY_ID = "KEY_ID";
     public static final String KEY_LOCATION = "KEY_LOCATION";
@@ -103,7 +104,7 @@ public class HistoryActivity extends BaseActivity {
                 .setMessage(R.string.history_clear_message)
                 .setPositiveButton(android.R.string.ok, (dialog, which) -> {
                     if (deleteRecord(-1)) {
-                        GoUtils.DisplayToast(this, getString(R.string.history_delete_ok));
+                        AppUtils.DisplayToast(this, getString(R.string.history_delete_ok));
                         updateRecordList();
                     }
                 })
@@ -134,7 +135,7 @@ public class HistoryActivity extends BaseActivity {
                 Coordinate point;
                 try {
                     point = MapCoordinates.fromStored(cursor.getString(2), cursor.getString(3),
-                            cursor.getString(5), cursor.getString(6), ServiceGo.DEFAULT_ALT);
+                            cursor.getString(5), cursor.getString(6), LocationSimulationService.DEFAULT_ALT);
                 } catch (IllegalArgumentException error) {
                     Log.w("HistoryActivity", "已跳过无效历史坐标");
                     continue;
@@ -143,7 +144,7 @@ public class HistoryActivity extends BaseActivity {
                 long timestamp = cursor.getLong(4);
                 item.put(KEY_ID, Integer.toString(cursor.getInt(0)));
                 item.put(KEY_LOCATION, cursor.getString(1));
-                item.put(KEY_TIME, GoUtils.timeStamp2Date(Long.toString(timestamp)));
+                item.put(KEY_TIME, AppUtils.timeStamp2Date(Long.toString(timestamp)));
                 item.put(KEY_DAY, Instant.ofEpochSecond(timestamp).atZone(ZoneId.systemDefault()).format(DAY_FORMAT));
                 item.put(KEY_LNG_LAT_WGS, getString(R.string.history_coordinates, point.longitude, point.latitude));
                 item.put(KEY_COORDINATE, point);
@@ -229,7 +230,7 @@ public class HistoryActivity extends BaseActivity {
         builder.setPositiveButton(android.R.string.ok, (dialog, whichButton) -> {
             boolean deleteRet = deleteRecord(Integer.parseInt(locID));
             if (deleteRet) {
-                GoUtils.DisplayToast(HistoryActivity.this, getResources().getString(R.string.history_delete_ok));
+                AppUtils.DisplayToast(HistoryActivity.this, getResources().getString(R.string.history_delete_ok));
                 updateRecordList();
             }
         });
@@ -265,7 +266,7 @@ public class HistoryActivity extends BaseActivity {
         double distance = Math.hypot(east, north);
         if (!Double.isFinite(distance) || distance == 0) return point;
         String offsetMessage = String.format(Locale.US, "经度偏移: %.2f米\n纬度偏移: %.2f米", east, north);
-        GoUtils.DisplayToast(this, offsetMessage);
+        AppUtils.DisplayToast(this, offsetMessage);
         return point.destination(distance, Math.toDegrees(Math.atan2(east, north)));
     }
 
@@ -289,7 +290,7 @@ public class HistoryActivity extends BaseActivity {
             Coordinate point = (Coordinate) record.get(KEY_COORDINATE);
             if (sharedPreferences.getBoolean("setting_random_offset", false)) point = randomOffset(point);
             if (!MainActivity.showLocation(name, point)) {
-                GoUtils.DisplayToast(this, getString(R.string.history_error_location));
+                AppUtils.DisplayToast(this, getString(R.string.history_error_location));
             }
             finish();
         });

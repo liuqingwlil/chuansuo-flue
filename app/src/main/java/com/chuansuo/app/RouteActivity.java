@@ -20,7 +20,7 @@ import com.baidu.mapapi.model.LatLng;
 import com.chuansuo.database.LibraryRepository;
 import com.chuansuo.model.Coordinate;
 import com.chuansuo.model.LibraryItem;
-import com.chuansuo.service.ServiceGo;
+import com.chuansuo.service.LocationSimulationService;
 import com.chuansuo.utils.MapSettings;
 import com.chuansuo.utils.MapCoordinates;
 import com.chuansuo.utils.PlaceSearchController;
@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
+/** 编辑收藏地点和线路，保存成功后可启动对应的模拟。开发：YH（定位服务引用调整） */
 public class RouteActivity extends AppCompatActivity {
     private LibraryRepository repository;
     private LibraryItem item;
@@ -273,7 +274,7 @@ public class RouteActivity extends AppCompatActivity {
             bottom.addView(rate, ui.fillWeight());
             bottom.addView(loop);
             bottom.addView(ui.button("开始播放", true, R.drawable.ic_play, () -> {
-                if (save(false)) ServiceGo.startRoute(this, item.id);
+                if (save(false)) LocationSimulationService.startRoute(this, item.id);
             }), new LinearLayout.LayoutParams(0, -2, 1.45f));
         } else {
             Button save = ui.button("保存地点", true, 0, () -> save(true));
@@ -282,7 +283,7 @@ public class RouteActivity extends AppCompatActivity {
             LinearLayout.LayoutParams preview = ui.fillWeight();
             preview.setMarginStart(ui.dp(8));
             bottom.addView(ui.button("模拟此位置", false, 0, () -> {
-                if (save(false)) ServiceGo.startPlace(this, item.points.get(0));
+                if (save(false)) LocationSimulationService.startPlace(this, item.points.get(0));
             }), preview);
         }
         root.addView(bottom);
@@ -290,7 +291,7 @@ public class RouteActivity extends AppCompatActivity {
     protected boolean shouldShowMap() { return !MapSettings.apiKey(this).isEmpty(); }
     private void addMapPoint(LatLng p, String title) {
         if (p == null) return;
-        Coordinate point = MapCoordinates.fromMap(p, ServiceGo.DEFAULT_ALT);
+        Coordinate point = MapCoordinates.fromMap(p, LocationSimulationService.DEFAULT_ALT);
         add(new Coordinate(point.longitude, point.latitude, point.altitude, null, lastSegment(), title));
     }
     private int lastSegment() { return item.points.isEmpty() ? 0 : item.points.get(item.points.size() - 1).segment; }

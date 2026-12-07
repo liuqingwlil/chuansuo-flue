@@ -62,9 +62,10 @@
             android:exported="false"
             android:process=":remote" />
 
+        <!-- 模拟定位前台服务。开发：YH（命名整理） -->
         <service
             android:exported="false"
-            android:name="com.chuansuo.service.ServiceGo" />
+            android:name="com.chuansuo.service.LocationSimulationService" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

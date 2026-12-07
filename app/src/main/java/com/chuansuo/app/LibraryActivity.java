@@ -25,7 +25,7 @@ import androidx.core.view.ViewCompat;
 import com.chuansuo.database.LibraryRepository;
 import com.chuansuo.gpx.GpxCodec;
 import com.chuansuo.model.LibraryItem;
-import com.chuansuo.service.ServiceGo;
+import com.chuansuo.service.LocationSimulationService;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
@@ -36,6 +36,7 @@ import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+/** 管理收藏地点和线路，并将播放、暂停和停止交给定位服务。开发：YH（定位服务引用调整） */
 public class LibraryActivity extends AppCompatActivity {
     private static final int IMPORT = 81, EXPORT = 82;
     private static final int ALL_ENTRIES = -1, PLACES = 0, ROUTES = 1;
@@ -178,7 +179,7 @@ public class LibraryActivity extends AppCompatActivity {
         LinearLayout controls = ui.row();
         playbackControls = controls;
         togglePlayback = ui.button("暂停", false, R.drawable.ic_pause,
-                () -> ServiceGo.control(this, ServiceGo.ACTION_TOGGLE, 0));
+                () -> LocationSimulationService.control(this, LocationSimulationService.ACTION_TOGGLE, 0));
         controls.addView(togglePlayback, ui.fillWeight());
         LinearLayout.LayoutParams speedButton = ui.fillWeight();
         speedButton.setMarginStart(ui.dp(6));
@@ -187,28 +188,28 @@ public class LibraryActivity extends AppCompatActivity {
         LinearLayout.LayoutParams stopButton = ui.fillWeight();
         stopButton.setMarginStart(ui.dp(6));
         stopPlayback = ui.button("停止", true, R.drawable.ic_stop,
-                () -> ServiceGo.control(this, ServiceGo.ACTION_STOP, 0));
+                () -> LocationSimulationService.control(this, LocationSimulationService.ACTION_STOP, 0));
         controls.addView(stopPlayback, stopButton);
         ui.add(panel, controls, 8);
         return panel;
     }
 
     private void updatePlayback() {
-        ServiceGo.State state = ServiceGo.state();
-        playback.setVisibility(state == ServiceGo.State.IDLE ? View.GONE : View.VISIBLE);
-        if (state == ServiceGo.State.IDLE) return;
-        playbackControls.setVisibility(state == ServiceGo.State.FAILED ? View.GONE : View.VISIBLE);
-        stopPlayback.setEnabled(state != ServiceGo.State.STOPPING);
-        String stopAction = state == ServiceGo.State.CLEANUP_FAILED ? getString(R.string.simulation_retry_stop) : "停止";
+        LocationSimulationService.State state = LocationSimulationService.state();
+        playback.setVisibility(state == LocationSimulationService.State.IDLE ? View.GONE : View.VISIBLE);
+        if (state == LocationSimulationService.State.IDLE) return;
+        playbackControls.setVisibility(state == LocationSimulationService.State.FAILED ? View.GONE : View.VISIBLE);
+        stopPlayback.setEnabled(state != LocationSimulationService.State.STOPPING);
+        String stopAction = state == LocationSimulationService.State.CLEANUP_FAILED ? getString(R.string.simulation_retry_stop) : "停止";
         if (!TextUtils.equals(stopPlayback.getText(), stopAction)) stopPlayback.setText(stopAction);
-        String currentStatus = ServiceGo.status();
+        String currentStatus = LocationSimulationService.status();
         if (!TextUtils.equals(status.getText(), currentStatus)) status.setText(currentStatus);
 
-        boolean canControlRoute = ServiceGo.hasActiveRoute() && !ServiceGo.isActiveRouteFinished();
+        boolean canControlRoute = LocationSimulationService.hasActiveRoute() && !LocationSimulationService.isActiveRouteFinished();
         togglePlayback.setVisibility(canControlRoute ? View.VISIBLE : View.GONE);
         playbackSpeed.setVisibility(canControlRoute ? View.VISIBLE : View.GONE);
         if (canControlRoute) {
-            boolean paused = ServiceGo.isActiveRoutePaused();
+            boolean paused = LocationSimulationService.isActiveRoutePaused();
             String action = paused ? "继续" : "暂停";
             if (!TextUtils.equals(togglePlayback.getText(), action)) {
                 togglePlayback.setText(action);
@@ -353,10 +354,10 @@ public class LibraryActivity extends AppCompatActivity {
         }
     }
     private void itemMenu(LibraryItem item) {
-        ServiceGo.State state = ServiceGo.state();
+        LocationSimulationService.State state = LocationSimulationService.state();
         List<String> actions = new ArrayList<>();
         actions.add("预览 / 编辑");
-        if (item.route && state != ServiceGo.State.STOPPING && state != ServiceGo.State.CLEANUP_FAILED) {
+        if (item.route && state != LocationSimulationService.State.STOPPING && state != LocationSimulationService.State.CLEANUP_FAILED) {
             actions.add("启动线路移动");
         }
         actions.add("导出 GPX"); actions.add("移动到分组"); actions.add(item.pinned ? "取消置顶" : "置顶"); actions.add("上移"); actions.add("下移"); actions.add("删除");
@@ -364,7 +365,7 @@ public class LibraryActivity extends AppCompatActivity {
             String action = actions.get(at);
             switch (action) {
                 case "预览 / 编辑": startActivity(new Intent(this, RouteActivity.class).putExtra("id", item.id)); break;
-                case "启动线路移动": ServiceGo.startRoute(this, item.id); break;
+                case "启动线路移动": LocationSimulationService.startRoute(this, item.id); break;
                 case "导出 GPX": export(java.util.Collections.singletonList(item)); break;
                 case "移动到分组": chooseGroup(item); break;
                 case "置顶": case "取消置顶": item.pinned = !item.pinned; repository.save(item); refreshItems(); break;
@@ -416,7 +417,7 @@ public class LibraryActivity extends AppCompatActivity {
             try {
                 double speed = Double.parseDouble(value.getText().toString());
                 if (!Double.isFinite(speed) || speed <= 0 || speed > 100) throw new IllegalArgumentException();
-                ServiceGo.control(this, ServiceGo.ACTION_SPEED, speed); dialog.dismiss();
+                LocationSimulationService.control(this, LocationSimulationService.ACTION_SPEED, speed); dialog.dismiss();
             } catch (Exception e) { message("速度需大于 0 且不超过 100 米/秒"); }
         })); dialog.show();
     }

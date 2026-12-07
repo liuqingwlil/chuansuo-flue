@@ -14,10 +14,11 @@ import androidx.preference.ListPreference;
 import androidx.preference.Preference;
 import androidx.preference.PreferenceFragmentCompat;
 
-import com.chuansuo.utils.GoUtils;
+import com.chuansuo.utils.AppUtils;
 
 import java.util.Objects;
 
+/** 管理应用设置、版本信息和更新入口。开发：YH（工具类引用调整） */
 public class FragmentSettings extends PreferenceFragmentCompat {
 
     // Set a non-empty decimal EditTextPreference
@@ -30,7 +31,7 @@ public class FragmentSettings extends PreferenceFragmentCompat {
             });
             preference.setOnPreferenceChangeListener((pref, newValue) -> {
                 if (newValue.toString().trim().isEmpty()) {
-                    GoUtils.DisplayToast(this.getContext(), getResources().getString(R.string.app_error_input_null));
+                    AppUtils.DisplayToast(this.getContext(), getResources().getString(R.string.app_error_input_null));
                     return false;
                 }
                 return true;
@@ -84,7 +85,7 @@ public class FragmentSettings extends PreferenceFragmentCompat {
 
         // 设置版本号
         String verName;
-        verName = GoUtils.getVersionName(FragmentSettings.this.getContext());
+        verName = AppUtils.getVersionName(FragmentSettings.this.getContext());
         Preference pfVersion = findPreference("setting_version");
         if (pfVersion != null) {
             pfVersion.setSummary(verName);
@@ -102,7 +103,7 @@ public class FragmentSettings extends PreferenceFragmentCompat {
                     try {
                         startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
                     } catch (ActivityNotFoundException exception) {
-                        GoUtils.DisplayToast(requireContext(), getString(R.string.setting_project_no_browser));
+                        AppUtils.DisplayToast(requireContext(), getString(R.string.setting_project_no_browser));
                     }
                     return true;
                 });
@@ -116,7 +117,7 @@ public class FragmentSettings extends PreferenceFragmentCompat {
             mapKey.setOnBindEditTextListener(edit -> edit.setInputType(
                     InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD));
             mapKey.setOnPreferenceChangeListener((preference, value) -> {
-                GoUtils.DisplayToast(getContext(), getString(R.string.setting_map_restart));
+                AppUtils.DisplayToast(getContext(), getString(R.string.setting_map_restart));
                 return true;
             });
         }
