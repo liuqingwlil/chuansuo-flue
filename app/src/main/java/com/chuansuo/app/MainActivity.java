@@ -27,6 +27,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.text.TextUtils;
+import android.text.format.Formatter;
 import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.Menu;
@@ -269,8 +270,6 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
         initStoreHistory();
 
         initSearchView();
-
-        checkUpdateVersion(false);
     }
 
     @Override
@@ -301,6 +300,7 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
         }
         refreshSimulation.run();
         super.onResume();
+        checkUpdateVersion(false);
     }
 
     @Override
@@ -1451,11 +1451,14 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
             if (manual) AppUtils.DisplayToast(this, getString(R.string.update_not_configured));
             return;
         }
+        long now = System.currentTimeMillis();
+        if (!ReleaseUpdate.shouldCheck(sharedPreferences, manual, now)) return;
         updateRequestedByUser |= manual;
         if (updateCheck != null) return;
 
         okhttp3.Request request = new okhttp3.Request.Builder()
                 .url(endpoint).header("Accept", "application/vnd.github+json").build();
+        ReleaseUpdate.delayAutomaticCheck(sharedPreferences, now);
         updateCheck = mOkHttpClient.newCall(request);
         updateCheck.enqueue(new Callback() {
             @Override
@@ -1494,27 +1497,37 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
                 if (manual) AppUtils.DisplayToast(this, getString(R.string.update_last));
                 return;
             }
-            String downloadUrl = ReleaseUpdate.standardDownloadUrl(release, ProjectIdentity.homeUrl());
-            if (downloadUrl.isEmpty()) {
+            if (!ReleaseUpdate.shouldOfferVersion(sharedPreferences, tag, manual)) return;
+            ReleaseUpdate.Asset asset = ReleaseUpdate.standardAsset(release, ProjectIdentity.homeUrl());
+            if (asset == null) {
                 if (manual) AppUtils.DisplayToast(this, getString(R.string.update_no_apk));
                 return;
             }
-            showUpdateDialog(release, tag, downloadUrl);
+            showUpdateDialog(release, tag, asset);
         } catch (JSONException | IllegalArgumentException e) {
             if (manual) AppUtils.DisplayToast(this, getString(R.string.update_unavailable));
         }
     }
 
-    private void showUpdateDialog(JSONObject release, String tag, String downloadUrl) {
+    private void showUpdateDialog(JSONObject release, String tag, ReleaseUpdate.Asset asset) {
         View content = getLayoutInflater().inflate(R.layout.update, null);
         float density = getResources().getDisplayMetrics().density;
-        ((TextView) content.findViewById(R.id.update_tag)).setText(tag);
+        ((TextView) content.findViewById(R.id.update_tag)).setText(getString(R.string.update_new_version, tag));
+        ((TextView) content.findViewById(R.id.update_installed_version)).setText(BuildConfig.VERSION_NAME);
+        ((TextView) content.findViewById(R.id.update_package_size)).setText(asset.sizeBytes > 0
+                ? Formatter.formatShortFileSize(this, asset.sizeBytes) : getString(R.string.update_size_unknown));
 
         String name = updateField(release, "name").trim();
         TextView releaseName = content.findViewById(R.id.update_release_name);
         boolean showName = !name.isEmpty() && !name.equals(tag);
         releaseName.setText(name);
         releaseName.setVisibility(showName ? View.VISIBLE : View.GONE);
+        if (showName) {
+            View summary = content.findViewById(R.id.update_version_summary);
+            ViewGroup.MarginLayoutParams margins = (ViewGroup.MarginLayoutParams) summary.getLayoutParams();
+            margins.topMargin = Math.round(10 * density);
+            summary.setLayoutParams(margins);
+        }
 
         String time = formatUpdateTime(updateField(release, "published_at").trim());
         String commit = updateField(release, "target_commitish").trim();
@@ -1522,17 +1535,8 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
         ((TextView) content.findViewById(R.id.update_commit)).setText(commit);
         content.findViewById(R.id.update_time_group).setVisibility(time.isEmpty() ? View.GONE : View.VISIBLE);
         content.findViewById(R.id.update_commit_group).setVisibility(commit.isEmpty() ? View.GONE : View.VISIBLE);
-        boolean hasMetadata = !time.isEmpty() || !commit.isEmpty();
-        View metadata = content.findViewById(R.id.update_metadata);
-        metadata.setVisibility(hasMetadata ? View.VISIBLE : View.GONE);
-        if (showName && hasMetadata) {
-            ViewGroup.MarginLayoutParams margins = (ViewGroup.MarginLayoutParams) metadata.getLayoutParams();
-            margins.topMargin = Math.round(10 * density);
-            metadata.setLayoutParams(margins);
-        }
-        int detailsVisibility = showName || hasMetadata ? View.VISIBLE : View.GONE;
-        content.findViewById(R.id.update_release_details).setVisibility(detailsVisibility);
-        content.findViewById(R.id.update_release_divider).setVisibility(detailsVisibility);
+        content.findViewById(R.id.update_metadata).setVisibility(time.isEmpty() && commit.isEmpty()
+                ? View.GONE : View.VISIBLE);
 
         TextView notes = content.findViewById(R.id.update_content);
         String body = updateField(release, "body");
@@ -1543,19 +1547,30 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
         }
 
         AlertDialog dialog = new AlertDialog.Builder(this).setView(content).create();
-        Button ignore = content.findViewById(R.id.update_ignore);
+        Button later = content.findViewById(R.id.update_remind_later);
+        Button skip = content.findViewById(R.id.update_skip_version);
         Button download = content.findViewById(R.id.update_agree);
         View.OnFocusChangeListener underlineFocus = (view, focused) -> {
             Button button = (Button) view;
             int flags = button.getPaintFlags();
             button.setPaintFlags(focused ? flags | Paint.UNDERLINE_TEXT_FLAG : flags & ~Paint.UNDERLINE_TEXT_FLAG);
         };
-        ignore.setOnFocusChangeListener(underlineFocus);
+        later.setOnFocusChangeListener(underlineFocus);
+        skip.setOnFocusChangeListener(underlineFocus);
         download.setOnFocusChangeListener(underlineFocus);
-        ignore.setOnClickListener(v -> dialog.dismiss());
+        later.setOnClickListener(v -> {
+            ReleaseUpdate.delayAutomaticCheck(sharedPreferences, System.currentTimeMillis());
+            dialog.dismiss();
+            AppUtils.DisplayToast(this, getString(R.string.update_remind_later_confirmation));
+        });
+        skip.setOnClickListener(v -> {
+            ReleaseUpdate.skipVersion(sharedPreferences, tag);
+            dialog.dismiss();
+            AppUtils.DisplayToast(this, getString(R.string.update_skip_version_confirmation, tag));
+        });
         download.setOnClickListener(v -> {
             dialog.dismiss();
-            openProjectUrl(downloadUrl);
+            openProjectUrl(asset.downloadUrl);
         });
         dialog.show();
 

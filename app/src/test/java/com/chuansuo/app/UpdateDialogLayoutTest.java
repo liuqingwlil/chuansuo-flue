@@ -32,10 +32,18 @@ public class UpdateDialogLayoutTest {
         ViewGroup dialog = (ViewGroup) LayoutInflater.from(context).inflate(R.layout.update, null);
         ScrollView scroll = dialog.findViewById(R.id.update_scroll);
         TextView notes = dialog.findViewById(R.id.update_content);
-        View ignore = dialog.findViewById(R.id.update_ignore);
-        View download = dialog.findViewById(R.id.update_agree);
+        TextView later = dialog.findViewById(R.id.update_remind_later);
+        TextView skip = dialog.findViewById(R.id.update_skip_version);
+        TextView download = dialog.findViewById(R.id.update_agree);
+        TextView newVersion = dialog.findViewById(R.id.update_tag);
+        TextView currentVersion = dialog.findViewById(R.id.update_installed_version);
+        TextView downloadSize = dialog.findViewById(R.id.update_package_size);
         ImageView emblem = dialog.findViewById(R.id.update_stars_emblem);
 
+        newVersion.setText(context.getString(R.string.update_new_version, "v1.10.0"));
+        currentVersion.setText("1.9.9");
+        downloadSize.setText("23.8 MB");
+        dialog.findViewById(R.id.update_release_name).setVisibility(View.GONE);
         StringBuilder releaseNotes = new StringBuilder("## 更新内容\n\n");
         for (int i = 0; i < 30; i++) {
             releaseNotes.append("- **路线编辑** 支持在地图上调整途经点。\n");
@@ -56,14 +64,25 @@ public class UpdateDialogLayoutTest {
         assertTrue(emblem.getWidth() > 0 && emblem.getHeight() > 0);
 
         Rect scrollBounds = boundsInDialog(dialog, scroll);
-        Rect ignoreBounds = assertActionVisible(dialog, ignore, scrollBounds.bottom);
+        assertTrue(boundsInDialog(dialog, newVersion).bottom <= scrollBounds.bottom);
+        assertEquals(context.getString(R.string.update_remind_later), later.getText().toString());
+        assertEquals(context.getString(R.string.update_skip_version), skip.getText().toString());
+        Rect laterBounds = assertActionVisible(dialog, later, scrollBounds.bottom);
         Rect downloadBounds = assertActionVisible(dialog, download, scrollBounds.bottom);
+        Rect skipBounds = assertActionVisible(dialog, skip, Math.max(laterBounds.bottom, downloadBounds.bottom));
+
+        int summaryBottom = Math.max(boundsInDialog(dialog, currentVersion).bottom,
+                boundsInDialog(dialog, downloadSize).bottom);
+        scroll.scrollTo(0, Math.max(0, summaryBottom - scrollBounds.bottom));
+        assertTrue(boundsInDialog(dialog, currentVersion).bottom <= scrollBounds.bottom);
+        assertTrue(boundsInDialog(dialog, downloadSize).bottom <= scrollBounds.bottom);
 
         scroll.scrollTo(0, scroll.getChildAt(0).getHeight());
 
         assertTrue(scroll.getScrollY() > 0);
-        assertEquals(ignoreBounds, boundsInDialog(dialog, ignore));
+        assertEquals(laterBounds, boundsInDialog(dialog, later));
         assertEquals(downloadBounds, boundsInDialog(dialog, download));
+        assertEquals(skipBounds, boundsInDialog(dialog, skip));
     }
 
     private static Rect assertActionVisible(ViewGroup dialog, View action, int contentBottom) {
