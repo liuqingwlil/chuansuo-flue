@@ -12,10 +12,6 @@ import android.content.ServiceConnection;
 import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
-import android.graphics.Color;
-import android.graphics.Paint;
-import android.graphics.drawable.ColorDrawable;
-import android.graphics.drawable.InsetDrawable;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
@@ -27,14 +23,11 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.text.TextUtils;
-import android.text.format.Formatter;
 import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.Menu;
 import android.view.MenuItem;
 import android.view.View;
-import android.view.ViewGroup;
-import android.view.Window;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageButton;
@@ -88,10 +81,6 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.IOException;
-import java.time.Instant;
-import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
-import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -109,7 +98,6 @@ import com.chuansuo.utils.MapSettings;
 
 import com.elvishew.xlog.XLog;
 
-import io.noties.markwon.Markwon;
 import okhttp3.Call;
 import okhttp3.Callback;
 import okhttp3.OkHttpClient;
@@ -219,6 +207,9 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
     /*============================== 更新 相关 ==============================*/
     private Call updateCheck;
     private boolean updateRequestedByUser;
+    private UpdateDownload updateDownloads;
+    private UpdatePrompt updatePrompt;
+    private boolean updatesResumed;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -275,6 +266,8 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
     @Override
     protected void onPause() {
         XLog.i("MainActivity: onPause");
+        updatesResumed = false;
+        if (updatePrompt != null) updatePrompt.setResumed(false);
         simulationUi.removeCallbacks(refreshSimulation);
         if (deviceLocationActive) {
             deviceLocationActive = false;
@@ -300,7 +293,15 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
         }
         refreshSimulation.run();
         super.onResume();
-        checkUpdateVersion(false);
+        updatesResumed = true;
+        if (!BuildConfig.DEBUG && updateDownloads == null) {
+            updateDownloads = new UpdateDownload(this);
+            restoreUpdateDownload(false);
+        } else if (updatePrompt != null) {
+            updatePrompt.setResumed(true);
+        } else {
+            checkUpdateVersion(false);
+        }
     }
 
     @Override
@@ -319,6 +320,7 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
             unbindService(mConnection); isServiceBound = false;
         }
         if (updateCheck != null) updateCheck.cancel();
+        if (updatePrompt != null) updatePrompt.dismiss();
 
         if (mSensorManager != null) mSensorManager.unregisterListener(this);
 
@@ -1487,7 +1489,7 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
         updateRequestedByUser = false;
         if (isFinishing() || isDestroyed()) return;
         if (release == null) {
-            if (manual) AppUtils.DisplayToast(this, getString(R.string.update_unavailable));
+            if (manual) restoreUpdateDownload(true);
             return;
         }
 
@@ -1509,93 +1511,31 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
         }
     }
 
+    private void restoreUpdateDownload(boolean manual) {
+        updateDownloads.run(() -> updateDownloads.restore(BuildConfig.VERSION_NAME), job -> {
+            if (isFinishing() || isDestroyed() || updatePrompt != null) return;
+            if (job != null && ReleaseUpdate.shouldOfferVersion(sharedPreferences, job.tag, manual)) {
+                showUpdateDialog(null, job.tag, job.asset);
+            } else if (manual) {
+                AppUtils.DisplayToast(this, getString(R.string.update_unavailable));
+            } else if (updatesResumed) {
+                checkUpdateVersion(false);
+            }
+        });
+    }
+
     private void showUpdateDialog(JSONObject release, String tag, ReleaseUpdate.Asset asset) {
-        View content = getLayoutInflater().inflate(R.layout.update, null);
-        float density = getResources().getDisplayMetrics().density;
-        ((TextView) content.findViewById(R.id.update_tag)).setText(getString(R.string.update_new_version, tag));
-        ((TextView) content.findViewById(R.id.update_installed_version)).setText(BuildConfig.VERSION_NAME);
-        ((TextView) content.findViewById(R.id.update_package_size)).setText(asset.sizeBytes > 0
-                ? Formatter.formatShortFileSize(this, asset.sizeBytes) : getString(R.string.update_size_unknown));
-
-        String name = updateField(release, "name").trim();
-        TextView releaseName = content.findViewById(R.id.update_release_name);
-        boolean showName = !name.isEmpty() && !name.equals(tag);
-        releaseName.setText(name);
-        releaseName.setVisibility(showName ? View.VISIBLE : View.GONE);
-        if (showName) {
-            View summary = content.findViewById(R.id.update_version_summary);
-            ViewGroup.MarginLayoutParams margins = (ViewGroup.MarginLayoutParams) summary.getLayoutParams();
-            margins.topMargin = Math.round(10 * density);
-            summary.setLayoutParams(margins);
-        }
-
-        String time = formatUpdateTime(updateField(release, "published_at").trim());
-        String commit = updateField(release, "target_commitish").trim();
-        ((TextView) content.findViewById(R.id.update_time)).setText(time);
-        ((TextView) content.findViewById(R.id.update_commit)).setText(commit);
-        content.findViewById(R.id.update_time_group).setVisibility(time.isEmpty() ? View.GONE : View.VISIBLE);
-        content.findViewById(R.id.update_commit_group).setVisibility(commit.isEmpty() ? View.GONE : View.VISIBLE);
-        content.findViewById(R.id.update_metadata).setVisibility(time.isEmpty() && commit.isEmpty()
-                ? View.GONE : View.VISIBLE);
-
-        TextView notes = content.findViewById(R.id.update_content);
-        String body = updateField(release, "body");
-        if (body.trim().isEmpty()) {
-            notes.setText(R.string.update_notes_empty);
-        } else {
-            Markwon.create(this).setMarkdown(notes, body);
-        }
-
-        AlertDialog dialog = new AlertDialog.Builder(this).setView(content).create();
-        Button later = content.findViewById(R.id.update_remind_later);
-        Button skip = content.findViewById(R.id.update_skip_version);
-        Button download = content.findViewById(R.id.update_agree);
-        View.OnFocusChangeListener underlineFocus = (view, focused) -> {
-            Button button = (Button) view;
-            int flags = button.getPaintFlags();
-            button.setPaintFlags(focused ? flags | Paint.UNDERLINE_TEXT_FLAG : flags & ~Paint.UNDERLINE_TEXT_FLAG);
-        };
-        later.setOnFocusChangeListener(underlineFocus);
-        skip.setOnFocusChangeListener(underlineFocus);
-        download.setOnFocusChangeListener(underlineFocus);
-        later.setOnClickListener(v -> {
-            ReleaseUpdate.delayAutomaticCheck(sharedPreferences, System.currentTimeMillis());
-            dialog.dismiss();
-            AppUtils.DisplayToast(this, getString(R.string.update_remind_later_confirmation));
-        });
-        skip.setOnClickListener(v -> {
-            ReleaseUpdate.skipVersion(sharedPreferences, tag);
-            dialog.dismiss();
-            AppUtils.DisplayToast(this, getString(R.string.update_skip_version_confirmation, tag));
-        });
-        download.setOnClickListener(v -> {
-            dialog.dismiss();
-            openProjectUrl(asset.downloadUrl);
-        });
-        dialog.show();
-
-        Window window = dialog.getWindow();
-        if (window != null) {
-            int screenWidth = getResources().getConfiguration().screenWidthDp;
-            int verticalInset = Math.round(12 * density);
-            window.setBackgroundDrawable(new InsetDrawable(new ColorDrawable(Color.TRANSPARENT),
-                    0, verticalInset, 0, verticalInset));
-            window.setLayout(Math.round(Math.min(screenWidth - 32, 440) * density),
-                    ViewGroup.LayoutParams.WRAP_CONTENT);
-        }
-    }
-
-    private static String updateField(JSONObject release, String field) {
-        return release.isNull(field) ? "" : release.optString(field);
-    }
-
-    private static String formatUpdateTime(String time) {
-        if (time.isEmpty()) return time;
-        try {
-            return Instant.parse(time).atZone(ZoneId.systemDefault())
-                    .format(DateTimeFormatter.ofPattern("yyyy.MM.dd HH:mm"));
-        } catch (DateTimeParseException e) {
-            return time;
-        }
+        if (updatePrompt != null) return;
+        updatePrompt = new UpdatePrompt(this, release, tag, asset, updateDownloads,
+                () -> {
+                    ReleaseUpdate.delayAutomaticCheck(sharedPreferences, System.currentTimeMillis());
+                    AppUtils.DisplayToast(this, getString(R.string.update_remind_later_confirmation));
+                }, () -> {
+                    ReleaseUpdate.skipVersion(sharedPreferences, tag);
+                    updateDownloads.forget(tag);
+                    AppUtils.DisplayToast(this, getString(R.string.update_skip_version_confirmation, tag));
+                }, () -> updatePrompt = null);
+        updatePrompt.show();
+        updatePrompt.setResumed(updatesResumed);
     }
 }

@@ -3,11 +3,13 @@ package com.chuansuo.app;
 import android.app.Application;
 import android.content.Context;
 import android.graphics.Rect;
+import android.text.TextUtils;
 import android.view.ContextThemeWrapper;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ImageView;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -16,6 +18,8 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
+
+import java.util.Collections;
 
 import io.noties.markwon.Markwon;
 
@@ -83,6 +87,36 @@ public class UpdateDialogLayoutTest {
         assertEquals(laterBounds, boundsInDialog(dialog, later));
         assertEquals(downloadBounds, boundsInDialog(dialog, download));
         assertEquals(skipBounds, boundsInDialog(dialog, skip));
+    }
+
+    @Test
+    public void compactDialogKeepsDownloadProgressAndPrimaryActionTogether() {
+        Context context = new ContextThemeWrapper(RuntimeEnvironment.getApplication(), R.style.AppTheme);
+        ViewGroup dialog = (ViewGroup) LayoutInflater.from(context).inflate(R.layout.update, null);
+        ScrollView scroll = dialog.findViewById(R.id.update_scroll);
+        TextView notes = dialog.findViewById(R.id.update_content);
+        View status = dialog.findViewById(R.id.update_download_status_group);
+        TextView statusText = dialog.findViewById(R.id.update_download_status);
+        ProgressBar progress = dialog.findViewById(R.id.update_download_progress);
+        TextView action = dialog.findViewById(R.id.update_agree);
+        View skip = dialog.findViewById(R.id.update_skip_version);
+        notes.setText(TextUtils.join("\n", Collections.nCopies(50, "更新说明")));
+        status.setVisibility(View.VISIBLE);
+        statusText.setText(context.getString(R.string.update_download_percent, 50));
+        progress.setProgress(50);
+
+        float density = context.getResources().getDisplayMetrics().density;
+        dialog.measure(View.MeasureSpec.makeMeasureSpec(Math.round(288 * density), View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(Math.round(340 * density), View.MeasureSpec.AT_MOST));
+        dialog.layout(0, 0, dialog.getMeasuredWidth(), dialog.getMeasuredHeight());
+
+        Rect statusBounds = assertActionVisible(dialog, status, boundsInDialog(dialog, scroll).bottom);
+        assertTrue(boundsInDialog(dialog, progress).bottom <= statusBounds.bottom);
+        Rect actionBounds = assertActionVisible(dialog, action, statusBounds.bottom);
+        assertActionVisible(dialog, skip, actionBounds.bottom);
+        scroll.scrollTo(0, scroll.getChildAt(0).getHeight());
+        assertTrue(scroll.getScrollY() > 0);
+        assertEquals(statusBounds, boundsInDialog(dialog, status));
     }
 
     private static Rect assertActionVisible(ViewGroup dialog, View action, int contentBottom) {

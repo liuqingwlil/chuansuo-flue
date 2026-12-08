@@ -213,6 +213,7 @@
                 android:background="@color/update_divider" />
 
             <LinearLayout
+                android:id="@+id/update_notes_group"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
@@ -253,6 +254,34 @@
         android:paddingHorizontal="18dp"
         android:paddingTop="12dp"
         android:paddingBottom="4dp">
+
+        <LinearLayout
+            android:id="@+id/update_download_status_group"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="10dp"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/update_download_status"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textColor="@color/update_body_ink"
+                android:textSize="14sp" />
+
+            <ProgressBar
+                android:id="@+id/update_download_progress"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:importantForAccessibility="no"
+                android:indeterminateTint="@color/colorPrimary"
+                android:max="100"
+                android:progressBackgroundTint="@color/update_divider"
+                android:progressTint="@color/colorPrimary" />
+        </LinearLayout>
 
         <LinearLayout
             android:layout_width="match_parent"

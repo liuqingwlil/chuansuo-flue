@@ -65,11 +65,10 @@ final class ReleaseUpdate {
     static Asset standardAsset(JSONObject release, String repositoryUrl) {
         String tag = release.optString("tag_name");
         JSONArray assets = release.optJSONArray("assets");
-        if (!VERSION.matcher(tag).matches() || assets == null || repositoryUrl.isEmpty()) return null;
+        String downloadUrl = standardDownloadUrl(tag, repositoryUrl);
+        if (downloadUrl.isEmpty() || assets == null) return null;
 
-        String version = tag.replaceFirst("^v", "");
-        String name = "ChuanSuo_" + version + "_arm64-v8a_release_signed.apk";
-        String downloadUrl = repositoryUrl + "/releases/download/" + tag + "/" + name;
+        String name = downloadUrl.substring(downloadUrl.lastIndexOf('/') + 1);
         for (int i = 0; i < assets.length(); i++) {
             JSONObject asset = assets.optJSONObject(i);
             if (asset != null && name.equals(asset.optString("name"))
@@ -79,5 +78,12 @@ final class ReleaseUpdate {
             }
         }
         return null;
+    }
+
+    static String standardDownloadUrl(String tag, String repositoryUrl) {
+        if (!VERSION.matcher(tag).matches() || repositoryUrl.isEmpty()) return "";
+        String version = tag.replaceFirst("^v", "");
+        return repositoryUrl + "/releases/download/" + tag + "/ChuanSuo_"
+                + version + "_arm64-v8a_release_signed.apk";
     }
 }
