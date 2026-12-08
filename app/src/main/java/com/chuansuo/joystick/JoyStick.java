@@ -39,7 +39,7 @@ import com.chuansuo.app.HistoryActivity;
 import com.chuansuo.app.MainActivity;
 import com.chuansuo.app.R;
 import com.chuansuo.model.Coordinate;
-import com.chuansuo.utils.GoUtils;
+import com.chuansuo.utils.AppUtils;
 import com.chuansuo.utils.MapCoordinates;
 
 import java.util.ArrayList;
@@ -388,7 +388,7 @@ public class JoyStick extends View {
             } catch (RuntimeException | LinkageError e) {
                 releaseMap();
                 Log.w("JOYSTICK", "Could not open map", e);
-                GoUtils.DisplayToast(mContext, "地图暂不可用");
+                AppUtils.DisplayToast(mContext, "地图暂不可用");
                 return;
             }
         }
@@ -427,7 +427,7 @@ public class JoyStick extends View {
                         mSearchLayout.setVisibility(data.isEmpty() ? GONE : VISIBLE);
                     }
                     @Override public void onError(String message) {
-                        GoUtils.DisplayToast(mContext, message);
+                        AppUtils.DisplayToast(mContext, message);
                     }
                 });
         mSearchList.setOnItemClickListener((parent, view, position, id) -> {
@@ -470,7 +470,7 @@ public class JoyStick extends View {
                     try {
                         mPlaceSearch.search(newText, false);
                     } catch (Exception e) {
-                        GoUtils.DisplayToast(mContext,getResources().getString(R.string.app_error_search));
+                        AppUtils.DisplayToast(mContext,getResources().getString(R.string.app_error_search));
                         e.printStackTrace();
                     }
                 } else {
@@ -482,8 +482,9 @@ public class JoyStick extends View {
             }
         });
 
-        ImageButton btnGo = mMapLayout.findViewById(R.id.btnGo);
-        btnGo.setOnClickListener(v -> {
+        // 开发：YH。将地图选中的坐标交给模拟会话，沿用当前海拔设置。
+        ImageButton applySimulationPointButton = mMapLayout.findViewById(R.id.joystick_apply_point);
+        applySimulationPointButton.setOnClickListener(v -> {
             // 关闭时清除焦点
             setSearchFocusable(mMapLayout, false);
 
@@ -492,17 +493,17 @@ public class JoyStick extends View {
             mSearchView.onActionViewCollapsed();
 
             if (mMarkMapLngLat == null) {
-                GoUtils.DisplayToast(mContext, getResources().getString(R.string.app_error_location));
+                AppUtils.DisplayToast(mContext, getResources().getString(R.string.app_error_location));
                 return;
             }
             try {
                 Coordinate point = MapCoordinates.fromMap(mMarkMapLngLat, mAltitude);
                 mListener.onPositionInfo(point.longitude, point.latitude, point.altitude);
             } catch (IllegalArgumentException e) {
-                GoUtils.DisplayToast(mContext, getResources().getString(R.string.app_error_input));
+                AppUtils.DisplayToast(mContext, getResources().getString(R.string.app_error_input));
             }
         });
-        btnGo.setColorFilter(getResources().getColor(R.color.colorAccent, mContext.getTheme()));
+        applySimulationPointButton.setColorFilter(getResources().getColor(R.color.colorAccent, mContext.getTheme()));
 
         ImageButton btnClose = mMapLayout.findViewById(R.id.map_close);
         btnClose.setOnClickListener(v -> showWindow(mJoystickLayout));
@@ -636,7 +637,7 @@ public class JoyStick extends View {
                     if (searchRet.size() > 0) {
                         showHistory(searchRet);
                     } else {
-                        GoUtils.DisplayToast(mContext, getResources().getString(R.string.app_search_null));
+                        AppUtils.DisplayToast(mContext, getResources().getString(R.string.app_search_null));
                         showHistory(mAllRecord);
                     }
                 }
@@ -682,7 +683,7 @@ public class JoyStick extends View {
                 Map<String, Object> item = new HashMap<>();
                 item.put(HistoryActivity.KEY_ID, cursor.getString(0));
                 item.put(HistoryActivity.KEY_LOCATION, cursor.getString(1));
-                item.put(HistoryActivity.KEY_TIME, GoUtils.timeStamp2Date(cursor.getString(4)));
+                item.put(HistoryActivity.KEY_TIME, AppUtils.timeStamp2Date(cursor.getString(4)));
                 item.put(HistoryActivity.KEY_LNG_LAT_WGS, formatHistoryPosition(point.longitude, point.latitude));
                 item.put(HistoryActivity.KEY_LNG_LAT_CUSTOM, formatHistoryPosition(mapPoint.longitude, mapPoint.latitude));
                 item.put(HISTORY_POSITION, point);

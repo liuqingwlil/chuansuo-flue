@@ -63,8 +63,9 @@
             android:scaleType="centerInside"
             android:src="@drawable/ic_home_position" />
 
+        <!-- 开发：YH。确认使用摇杆地图当前选中的位置。 -->
         <ImageButton
-            android:id="@+id/btnGo"
+            android:id="@+id/joystick_apply_point"
             android:layout_width="48dp"
             android:layout_height="48dp"
             android:layout_gravity="bottom|center_horizontal"
