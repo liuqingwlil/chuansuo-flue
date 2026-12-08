@@ -25,16 +25,23 @@ import com.chuansuo.utils.MapSettings;
 import com.chuansuo.utils.MapCoordinates;
 import com.chuansuo.utils.PlaceSearchController;
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 
 /** 编辑收藏地点和线路，保存成功后可启动对应的模拟。开发：YH（定位服务引用调整） */
 public class RouteActivity extends AppCompatActivity {
+    private static final String STATE_ITEM_ID = "itemId";
+    private static final String STATE_DRAFT_ID = "draftId";
     private LibraryRepository repository;
+    private RouteDraftStore draftStore;
+    private String draftId;
     private LibraryItem item;
     private LibraryEditorUi ui;
     private EditText name, speed, keyword;
@@ -42,6 +49,7 @@ public class RouteActivity extends AppCompatActivity {
     private ListView nodes;
     private TextView summary, distance, duration;
     private Button groupSelector;
+    private LinearLayout routeMapTools;
     private MapView mapView;
     private BaiduMap map;
     private BitmapDescriptor marker;
@@ -55,14 +63,16 @@ public class RouteActivity extends AppCompatActivity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         repository = new LibraryRepository(this);
-        item = repository.get(getIntent().getLongExtra("id", 0));
+        draftStore = new RouteDraftStore(this);
+        long itemId = getIntent().getLongExtra("id", 0);
+        item = repository.get(state == null ? itemId : state.getLong(STATE_ITEM_ID, itemId));
         if (item == null) {
             item = new LibraryItem(getIntent().getStringExtra("name"), getIntent().getBooleanExtra("route", true));
             if (item.name == null) item.name = item.route ? "新线路" : "新地点";
             item.groupId = Math.max(0, getIntent().getLongExtra("group", 0));
             if (getIntent().hasExtra("lng")) item.points.add(new Coordinate(getIntent().getDoubleExtra("lng", 0), getIntent().getDoubleExtra("lat", 0), getIntent().getDoubleExtra("alt", 55)));
         }
-        if (state != null) restore(state.getString("draft"));
+        String draftSpeedText = restoreDraft(state);
         setTitle(item.route ? "编辑线路" : "编辑地点");
         ui = new LibraryEditorUi(this);
         ui.prepareWindow(this);
@@ -78,8 +88,8 @@ public class RouteActivity extends AppCompatActivity {
             }
             @Override public void onError(String text) { message(text); }
         });
-        if (state != null) speed.setText(state.getString("speedText", Double.toString(item.speed)));
-        refresh(); dirty = state != null && state.getBoolean("dirty");
+        if (draftSpeedText != null) speed.setText(draftSpeedText);
+        refresh();
         TextWatcher watcher = new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int c, int f) { }
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) { dirty = true; }
@@ -118,19 +128,18 @@ public class RouteActivity extends AppCompatActivity {
         form.addView(label);
         name = field(form, nameLabel, item.name);
         name.setId(R.id.route_name);
+        name.setSaveEnabled(false);
         if (item.route) addRouteSummary(form);
 
         LinearLayout mapTools = ui.column();
         if (item.route) {
+            routeMapTools = mapTools;
             mapTools.setVisibility(View.GONE);
-            Button mapToggle = ui.button("地图与地点搜索", false, R.drawable.ic_map, () -> {
-                boolean open = mapTools.getVisibility() != View.VISIBLE;
-                mapTools.setVisibility(open ? View.VISIBLE : View.GONE);
-                if (open && mapView != null) refreshMap();
-            });
+            Button mapToggle = ui.button("地图与地点搜索", false, R.drawable.ic_map, this::toggleRouteMap);
             ui.add(form, mapToggle, 8);
+        } else {
+            addMapTools(mapTools);
         }
-        addMapTools(mapTools);
         ui.add(form, mapTools, 4);
 
         LinearLayout actions = ui.row();
@@ -187,6 +196,20 @@ public class RouteActivity extends AppCompatActivity {
         statistic.addView(value);
         card.addView(statistic, ui.fillWeight());
         return value;
+    }
+
+    private void toggleRouteMap() {
+        if (routeMapTools.getVisibility() == View.VISIBLE) {
+            routeMapTools.setVisibility(View.GONE);
+            return;
+        }
+        routeMapTools.setVisibility(View.VISIBLE);
+        // 展开时再初始化地图，编辑器恢复长线路草稿时无需绘制隐藏的预览。
+        if (routeMapTools.getChildCount() == 0) {
+            addMapTools(routeMapTools);
+            if (mapView != null) mapView.onResume();
+        }
+        refreshMap();
     }
 
     private void addMapTools(LinearLayout parent) {
@@ -254,6 +277,7 @@ public class RouteActivity extends AppCompatActivity {
         speed = new EditText(this);
         speed.setHint("米/秒");
         speed.setId(R.id.route_speed);
+        speed.setSaveEnabled(false);
         speed.setSingleLine();
         speed.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
         speed.setText(Double.toString(item.speed));
@@ -325,23 +349,47 @@ public class RouteActivity extends AppCompatActivity {
         })); dialog.show();
     }
     private void pointMenu(int at) {
-        String[] actions = item.route ? new String[]{"编辑坐标", "上移", "下移", "删除", "从此节点新建分段", "连接前一分段"} : new String[]{"编辑坐标", "删除"};
-        new AlertDialog.Builder(this).setTitle("节点 " + (at + 1)).setItems(actions, (d, choice) -> {
-            String action = actions[choice];
-            if ("编辑坐标".equals(action)) { editPoint(at); return; }
-            if ("删除".equals(action)) item.points.remove(at);
-            else if ("上移".equals(action) && at > 0) Collections.swap(item.points, at, at - 1);
-            else if ("下移".equals(action) && at + 1 < item.points.size()) Collections.swap(item.points, at, at + 1);
-            else if (action.contains("分段") && at > 0) {
-                int old = item.points.get(at).segment;
-                int replacement = action.startsWith("连接") ? item.points.get(at - 1).segment
-                        : item.points.stream().mapToInt(point -> point.segment).max().orElse(0) + 1;
-                for (int i = at; i < item.points.size() && item.points.get(i).segment == old; i++) {
-                    Coordinate p = item.points.get(i); item.points.set(i, new Coordinate(p.longitude, p.latitude, p.altitude, p.timeMillis, replacement, p.name));
-                }
-            }
-            dirty = true; refresh();
-        }).show();
+        int segment = item.points.get(at).segment;
+        boolean samePrevious = at > 0 && item.points.get(at - 1).segment == segment;
+        List<String> actions = new ArrayList<>();
+        actions.add("编辑坐标");
+        if (item.route && at > 0) actions.add(samePrevious ? "上移" : "移入前一分段");
+        if (item.route && at + 1 < item.points.size()) {
+            actions.add(item.points.get(at + 1).segment == segment ? "下移" : "移入后一分段");
+        }
+        actions.add("删除");
+        if (item.route && at > 0) actions.add(samePrevious ? "从此节点新建分段" : "连接前一分段");
+
+        new AlertDialog.Builder(this).setTitle("节点 " + (at + 1))
+                .setItems(actions.toArray(new String[0]), (dialog, choice) -> {
+                    switch (actions.get(choice)) {
+                        case "编辑坐标": editPoint(at); return;
+                        case "删除": item.points.remove(at); break;
+                        case "上移": Collections.swap(item.points, at, at - 1); break;
+                        case "下移": Collections.swap(item.points, at, at + 1); break;
+                        case "移入前一分段": setPointSegment(at, item.points.get(at - 1).segment); break;
+                        case "移入后一分段": setPointSegment(at, item.points.get(at + 1).segment); break;
+                        case "从此节点新建分段":
+                            changeRemainingSegments(at, item.points.stream().mapToInt(point -> point.segment).max().orElse(0) + 1);
+                            break;
+                        case "连接前一分段": changeRemainingSegments(at, item.points.get(at - 1).segment); break;
+                    }
+                    dirty = true;
+                    refresh();
+                }).show();
+    }
+
+    private void setPointSegment(int at, int segment) {
+        Coordinate point = item.points.get(at);
+        item.points.set(at, new Coordinate(point.longitude, point.latitude, point.altitude,
+                point.timeMillis, segment, point.name));
+    }
+
+    private void changeRemainingSegments(int at, int segment) {
+        int originalSegment = item.points.get(at).segment;
+        for (int i = at; i < item.points.size() && item.points.get(i).segment == originalSegment; i++) {
+            setPointSegment(i, segment);
+        }
     }
     private void chooseGroup() {
         List<LibraryRepository.Group> groups = repository.groups();
@@ -353,10 +401,26 @@ public class RouteActivity extends AppCompatActivity {
                 }).show();
     }
     private boolean save(boolean close) {
+        String previousName = item.name;
+        double previousSpeed = item.speed;
+        boolean previousLoop = item.loop;
         try {
-            item.name = name.getText().toString(); item.speed = Double.parseDouble(speed.getText().toString()); item.loop = loop.isChecked(); repository.save(item);
-            dirty = false; message("已保存"); if (close) finish(); return true;
-        } catch (Exception e) { message(e.getMessage()); return false; }
+            item.name = name.getText().toString();
+            item.speed = Double.parseDouble(speed.getText().toString());
+            item.loop = loop.isChecked();
+            repository.save(item);
+        } catch (Exception e) {
+            item.name = previousName;
+            item.speed = previousSpeed;
+            item.loop = previousLoop;
+            message(e.getMessage());
+            return false;
+        }
+        discardDraft();
+        dirty = false;
+        message("已保存");
+        if (close) finish();
+        return true;
     }
     private void refresh() {
         int position = nodes.getFirstVisiblePosition();
@@ -445,7 +509,7 @@ public class RouteActivity extends AppCompatActivity {
     }
 
     private void refreshMap() {
-        if (map != null) {
+        if (map != null && (routeMapTools == null || routeMapTools.getVisibility() == View.VISIBLE)) {
             map.clear(); List<LatLng> segment = new ArrayList<>(); int previous = -1;
             int index = 0, markerStep = Math.max(1, (item.points.size() + 199) / 200);
             for (Coordinate p : item.points) {
@@ -483,22 +547,76 @@ public class RouteActivity extends AppCompatActivity {
         }
     }
     @Override protected void onSaveInstanceState(Bundle state) {
-        super.onSaveInstanceState(state); boolean changed = hasChanges(); item.name = name.getText().toString(); item.loop = loop.isChecked();
-        try { double value = Double.parseDouble(speed.getText().toString()); if (Double.isFinite(value) && value > 0 && value <= 100) item.speed = value; } catch (Exception ignored) { }
-        state.putString("draft", draft()); state.putBoolean("dirty", changed); state.putString("speedText", speed.getText().toString());
-    }
-    private String draft() {
+        super.onSaveInstanceState(state);
+        state.putLong(STATE_ITEM_ID, item.id);
+        if (!hasChanges() || isFinishing()) return;
+
+        // Bundle 只保存引用，完整节点与表单内容原子写入本地草稿。
+        String id = draftId == null ? UUID.randomUUID().toString() : draftId;
         try {
-            JSONObject o = new JSONObject(); o.put("id", item.id); o.put("name", item.name); o.put("route", item.route); o.put("group", item.groupId); o.put("speed", item.speed); o.put("loop", item.loop); o.put("pinned", item.pinned);
-            JSONArray points = new JSONArray(); for (Coordinate p : item.points) points.put(new JSONArray().put(p.longitude).put(p.latitude).put(p.altitude).put(p.timeMillis == null ? JSONObject.NULL : p.timeMillis).put(p.segment).put(p.name));
-            o.put("points", points); return o.toString();
-        } catch (Exception e) { return ""; }
+            draftStore.write(id, draftJson().toString());
+            draftId = id;
+        } catch (IOException | JSONException e) {
+            message("无法保存本次草稿修改");
+        }
+        if (draftId != null) state.putString(STATE_DRAFT_ID, draftId);
     }
-    private void restore(String value) {
+
+    private JSONObject draftJson() throws JSONException {
+        JSONObject snapshot = new JSONObject();
+        snapshot.put("id", item.id);
+        snapshot.put("name", name.getText().toString());
+        snapshot.put("route", item.route);
+        snapshot.put("group", item.groupId);
+        snapshot.put("speed", item.speed);
+        snapshot.put("speedText", speed.getText().toString());
+        snapshot.put("loop", loop.isChecked());
+        snapshot.put("pinned", item.pinned);
+        JSONArray points = new JSONArray();
+        for (Coordinate point : item.points) {
+            points.put(new JSONArray().put(point.longitude).put(point.latitude).put(point.altitude)
+                    .put(point.timeMillis == null ? JSONObject.NULL : point.timeMillis)
+                    .put(point.segment).put(point.name));
+        }
+        snapshot.put("points", points);
+        return snapshot;
+    }
+
+    private String restoreDraft(Bundle state) {
+        if (state == null) return null;
+        String id = state.getString(STATE_DRAFT_ID);
+        String previousStateDraft = state.getString("draft");
+        if (id == null && previousStateDraft == null) return null;
+
         try {
-            JSONObject o = new JSONObject(value); item = new LibraryItem(o.getString("name"), o.getBoolean("route")); item.id = o.getLong("id"); item.groupId = o.getLong("group"); item.speed = o.getDouble("speed"); item.loop = o.getBoolean("loop"); item.pinned = o.getBoolean("pinned");
-            JSONArray points = o.getJSONArray("points"); for (int i = 0; i < points.length(); i++) { JSONArray p = points.getJSONArray(i); item.points.add(new Coordinate(p.getDouble(0), p.getDouble(1), p.getDouble(2), p.isNull(3) ? null : p.getLong(3), p.getInt(4), p.getString(5))); }
-        } catch (Exception e) { message("无法恢复编辑草稿"); }
+            // 兼容应用更新前已经保存在界面状态中的旧草稿。
+            JSONObject snapshot = new JSONObject(id == null ? previousStateDraft : draftStore.read(id));
+            LibraryItem restored = new LibraryItem(snapshot.getString("name"), snapshot.getBoolean("route"));
+            restored.id = snapshot.getLong("id");
+            restored.groupId = snapshot.getLong("group");
+            restored.speed = snapshot.getDouble("speed");
+            restored.loop = snapshot.getBoolean("loop");
+            restored.pinned = snapshot.getBoolean("pinned");
+            JSONArray points = snapshot.getJSONArray("points");
+            for (int i = 0; i < points.length(); i++) {
+                JSONArray point = points.getJSONArray(i);
+                restored.points.add(new Coordinate(point.getDouble(0), point.getDouble(1), point.getDouble(2),
+                        point.isNull(3) ? null : point.getLong(3), point.getInt(4), point.getString(5)));
+            }
+            item = restored;
+            draftId = id;
+            dirty = id != null || state.getBoolean("dirty");
+            return snapshot.optString("speedText", state.getString("speedText", Double.toString(restored.speed)));
+        } catch (IOException | JSONException | IllegalArgumentException e) {
+            message("无法恢复编辑草稿");
+            return null;
+        }
+    }
+
+    private void discardDraft() {
+        if (draftId == null) return;
+        draftStore.delete(draftId);
+        draftId = null;
     }
     private boolean hasChanges() { return dirty || !name.getText().toString().equals(item.name) || !speed.getText().toString().equals(Double.toString(item.speed)) || loop.isChecked() != item.loop; }
     @Override public boolean onSupportNavigateUp() { onBackPressed(); return true; }
@@ -508,7 +626,14 @@ public class RouteActivity extends AppCompatActivity {
     }
     @Override protected void onResume() { super.onResume(); if (mapView != null) mapView.onResume(); }
     @Override protected void onPause() { if (mapView != null) mapView.onPause(); super.onPause(); }
-    @Override protected void onDestroy() { if (search != null) search.destroy(); if (mapView != null) mapView.onDestroy(); if (marker != null) marker.recycle(); repository.close(); super.onDestroy(); }
+    @Override protected void onDestroy() {
+        if (isFinishing()) discardDraft();
+        if (search != null) search.destroy();
+        if (mapView != null) mapView.onDestroy();
+        if (marker != null) marker.recycle();
+        repository.close();
+        super.onDestroy();
+    }
     private EditText field(LinearLayout root, String hint, String value) {
         EditText field = new EditText(this);
         field.setSingleLine();
