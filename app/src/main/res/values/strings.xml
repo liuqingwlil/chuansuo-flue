@@ -150,7 +150,14 @@
     <string name="update_title">发现新版本</string>
     <string name="update_last">当前已是最新正式版</string>
     <string name="update_download">立即下载</string>
-    <string name="update_ignore">忽略一次</string>
+    <string name="update_current_version">当前版本</string>
+    <string name="update_new_version">新版本 %1$s</string>
+    <string name="update_download_size">下载大小</string>
+    <string name="update_size_unknown">未知</string>
+    <string name="update_remind_later">稍后提醒</string>
+    <string name="update_skip_version">跳过此版本</string>
+    <string name="update_remind_later_confirmation">24 小时后打开穿梭时再检查更新</string>
+    <string name="update_skip_version_confirmation">已跳过 %1$s，仍可手动检查更新</string>
     <string name="update_time">发布时间</string>
     <string name="update_commit">发布目标</string>
     <string name="update_stars_signet">繁星</string>

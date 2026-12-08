@@ -120,9 +120,51 @@
                     android:textStyle="bold" />
 
                 <LinearLayout
+                    android:id="@+id/update_version_summary"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:baselineAligned="false"
+                    android:orientation="horizontal">
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical"
+                        android:paddingEnd="12dp">
+
+                        <TextView
+                            style="@style/UpdateMetadataLabel"
+                            android:labelFor="@id/update_installed_version"
+                            android:text="@string/update_current_version" />
+
+                        <TextView
+                            android:id="@+id/update_installed_version"
+                            style="@style/UpdateMetadataValue" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            style="@style/UpdateMetadataLabel"
+                            android:labelFor="@id/update_package_size"
+                            android:text="@string/update_download_size" />
+
+                        <TextView
+                            android:id="@+id/update_package_size"
+                            style="@style/UpdateMetadataValue" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <LinearLayout
                     android:id="@+id/update_metadata"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
                     android:baselineAligned="false"
                     android:orientation="horizontal">
 
@@ -207,28 +249,45 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:baselineAligned="false"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
+        android:orientation="vertical"
         android:paddingHorizontal="18dp"
-        android:paddingVertical="12dp">
+        android:paddingTop="12dp"
+        android:paddingBottom="4dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:baselineAligned="false"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/update_remind_later"
+                style="@style/UpdateDialogButton"
+                android:layout_weight="1"
+                android:background="@drawable/update_dialog_secondary_action"
+                android:text="@string/update_remind_later"
+                android:textColor="@color/update_ink" />
+
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/update_agree"
+                style="@style/UpdateDialogButton"
+                android:layout_marginStart="10dp"
+                android:layout_weight="2"
+                android:background="@drawable/map_primary_action"
+                android:text="@string/update_download"
+                android:textColor="@color/ui_on_primary"
+                android:textStyle="bold" />
+        </LinearLayout>
 
         <androidx.appcompat.widget.AppCompatButton
-            android:id="@+id/update_ignore"
+            android:id="@+id/update_skip_version"
             style="@style/UpdateDialogButton"
-            android:layout_weight="1"
-            android:background="@drawable/update_dialog_secondary_action"
-            android:text="@string/update_ignore"
-            android:textColor="@color/update_ink" />
-
-        <androidx.appcompat.widget.AppCompatButton
-            android:id="@+id/update_agree"
-            style="@style/UpdateDialogButton"
-            android:layout_marginStart="10dp"
-            android:layout_weight="2"
-            android:background="@drawable/map_primary_action"
-            android:text="@string/update_download"
-            android:textColor="@color/ui_on_primary"
-            android:textStyle="bold" />
+            android:layout_width="wrap_content"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginTop="4dp"
+            android:background="?attr/selectableItemBackground"
+            android:text="@string/update_skip_version"
+            android:textColor="@color/update_signet_ink" />
     </LinearLayout>
 </LinearLayout>
