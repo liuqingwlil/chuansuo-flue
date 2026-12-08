@@ -40,19 +40,40 @@ public class DataBaseHistoryLocation extends SQLiteOpenHelper {
         onCreate(sqLiteDatabase);
     }
 
-    // 保存选择的位置
-    public static void saveHistoryLocation(SQLiteDatabase sqLiteDatabase, ContentValues contentValues) {
+    // 同一坐标只保留最新记录，返回新记录的 ID 供异步查询使用。
+    public static long saveHistoryLocation(SQLiteDatabase sqLiteDatabase, ContentValues contentValues) {
         try {
-            // 先删除原来的记录，再插入新记录
             String longitudeWgs84 = contentValues.getAsString(DB_COLUMN_LONGITUDE_WGS84);
             String latitudeWgs84 = contentValues.getAsString(DB_COLUMN_LATITUDE_WGS84);
-            sqLiteDatabase.delete(TABLE_NAME,
-                            DB_COLUMN_LONGITUDE_WGS84 + " = ? AND " +
-                            DB_COLUMN_LATITUDE_WGS84 + " = ?",
-                    new String[] {longitudeWgs84, latitudeWgs84});
-            sqLiteDatabase.insert(TABLE_NAME, null, contentValues);
+            sqLiteDatabase.beginTransaction();
+            try {
+                sqLiteDatabase.delete(TABLE_NAME,
+                        DB_COLUMN_LONGITUDE_WGS84 + " = ? AND " + DB_COLUMN_LATITUDE_WGS84 + " = ?",
+                        new String[]{longitudeWgs84, latitudeWgs84});
+                long rowId = sqLiteDatabase.insertOrThrow(TABLE_NAME, null, contentValues);
+                if (rowId != -1) sqLiteDatabase.setTransactionSuccessful();
+                return rowId;
+            } finally {
+                sqLiteDatabase.endTransaction();
+            }
         } catch (Exception e) {
             XLog.e("DATABASE: insert error");
+            return -1;
+        }
+    }
+
+    // 回调只能替换发起查询时那条记录的默认名称。
+    public static boolean fillHistoryLocationName(SQLiteDatabase sqLiteDatabase, long rowId,
+                                                  String originalName, String address) {
+        ContentValues values = new ContentValues();
+        values.put(DB_COLUMN_LOCATION, address);
+        try {
+            return sqLiteDatabase.update(TABLE_NAME, values,
+                    DB_COLUMN_ID + " = ? AND " + DB_COLUMN_LOCATION + " = ?",
+                    new String[]{Long.toString(rowId), originalName}) == 1;
+        } catch (Exception e) {
+            XLog.e("DATABASE: address update error");
+            return false;
         }
     }
 

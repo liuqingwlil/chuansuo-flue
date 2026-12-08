@@ -332,8 +332,9 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
         mPlaceSearch.destroy();
 
         if (mGeoCoder != null) mGeoCoder.destroy();
-        for (GeoCoder coder : historyGeocoders) coder.destroy();
+        ArrayList<GeoCoder> pendingGeocoders = new ArrayList<>(historyGeocoders);
         historyGeocoders.clear();
+        for (GeoCoder coder : pendingGeocoders) coder.destroy();
 
         //close db
         mLocationHistoryDB.close();
@@ -1265,12 +1266,12 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
         return data;
     }
 
-    // Persist coordinates immediately; resolve their label with the same Android SDK key.
+    // 先保存位置，只为没有名称的记录查询地址。
     private void recordCurrentLocation(Coordinate location, LatLng mapPoint, String name) {
         String longitude = Double.toString(location.longitude);
         String latitude = Double.toString(location.latitude);
-        String label = name == null || name.trim().isEmpty()
-                ? getString(R.string.history_location_default_name) : name;
+        boolean unnamed = name == null || name.trim().isEmpty();
+        String label = unnamed ? getString(R.string.history_location_default_name) : name;
         ContentValues values = new ContentValues();
         values.put(DataBaseHistoryLocation.DB_COLUMN_LOCATION, label);
         values.put(DataBaseHistoryLocation.DB_COLUMN_LONGITUDE_WGS84, longitude);
@@ -1278,35 +1279,37 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
         values.put(DataBaseHistoryLocation.DB_COLUMN_TIMESTAMP, System.currentTimeMillis() / 1000);
         values.put(DataBaseHistoryLocation.DB_COLUMN_LONGITUDE_CUSTOM, Double.toString(mapPoint.longitude));
         values.put(DataBaseHistoryLocation.DB_COLUMN_LATITUDE_CUSTOM, Double.toString(mapPoint.latitude));
-        DataBaseHistoryLocation.saveHistoryLocation(mLocationHistoryDB, values);
-        if (MapSettings.apiKey(this).isEmpty() || !AppUtils.isNetworkAvailable(this)) return;
+        long rowId = DataBaseHistoryLocation.saveHistoryLocation(mLocationHistoryDB, values);
+        if (rowId < 0 || !unnamed || MapSettings.apiKey(this).isEmpty()
+                || !AppUtils.isNetworkAvailable(this)) return;
 
         GeoCoder coder = GeoCoder.newInstance();
         historyGeocoders.add(coder);
         coder.setOnGetGeoCodeResultListener(new OnGetGeoCoderResultListener() {
             @Override public void onGetGeoCodeResult(GeoCodeResult result) { }
             @Override public void onGetReverseGeoCodeResult(ReverseGeoCodeResult result) {
-                historyGeocoders.remove(coder);
-                try {
-                    if (!isDestroyed() && mLocationHistoryDB.isOpen() && result != null
-                            && result.error == SearchResult.ERRORNO.NO_ERROR
-                            && result.getAddress() != null && !result.getAddress().trim().isEmpty()) {
-                        ContentValues address = new ContentValues();
-                        address.put(DataBaseHistoryLocation.DB_COLUMN_LOCATION, result.getAddress());
-                        mLocationHistoryDB.update(DataBaseHistoryLocation.TABLE_NAME, address,
-                                DataBaseHistoryLocation.DB_COLUMN_LONGITUDE_WGS84 + "=? AND "
-                                        + DataBaseHistoryLocation.DB_COLUMN_LATITUDE_WGS84 + "=?",
-                                new String[]{longitude, latitude});
+                runOnUiThread(() -> {
+                    if (!historyGeocoders.remove(coder)) return;
+                    try {
+                        if (isDestroyed() || !mLocationHistoryDB.isOpen() || result == null
+                                || result.error != SearchResult.ERRORNO.NO_ERROR) return;
+                        String address = result.getAddress();
+                        if (address != null && !address.trim().isEmpty()) {
+                            DataBaseHistoryLocation.fillHistoryLocationName(mLocationHistoryDB, rowId, label, address);
+                        }
+                    } finally {
+                        coder.destroy();
                     }
-                } finally { coder.destroy(); }
+                });
             }
         });
         try {
-            if (!coder.reverseGeoCode(new ReverseGeoCodeOption().location(mapPoint))) {
-                historyGeocoders.remove(coder); coder.destroy();
+            if (!coder.reverseGeoCode(new ReverseGeoCodeOption().location(mapPoint))
+                    && historyGeocoders.remove(coder)) {
+                coder.destroy();
             }
         } catch (RuntimeException error) {
-            historyGeocoders.remove(coder); coder.destroy();
+            if (historyGeocoders.remove(coder)) coder.destroy();
             XLog.e("History address lookup unavailable");
         }
     }
