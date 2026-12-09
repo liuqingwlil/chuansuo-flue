@@ -58,4 +58,10 @@
     <string name="map_device_location_stale">%1$s · 显示上次位置</string>
     <string name="map_route_finished">线路已完成</string>
     <string name="map_route_progress_description">线路播放进度</string>
+    <string name="map_route_choose_node">跳至节点</string>
+    <string name="map_route_seek_preview">跳至 %1$.1f%%</string>
+    <string name="map_route_first_node">起点</string>
+    <string name="map_route_last_node">终点</string>
+    <string name="map_route_node_number">节点 %1$d</string>
+    <string name="map_route_named_node">%1$s · %2$s</string>
 </resources>

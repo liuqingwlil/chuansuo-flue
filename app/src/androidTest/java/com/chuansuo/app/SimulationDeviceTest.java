@@ -11,14 +11,21 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.WindowManager;
+import android.widget.SeekBar;
 
 import androidx.core.location.LocationCompat;
 import androidx.test.core.app.ActivityScenario;
+import androidx.test.espresso.action.GeneralSwipeAction;
+import androidx.test.espresso.action.Press;
+import androidx.test.espresso.action.Swipe;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 
+import com.chuansuo.database.LibraryRepository;
 import com.chuansuo.model.Coordinate;
+import com.chuansuo.model.LibraryItem;
 import com.chuansuo.service.LocationSimulationService;
+import com.chuansuo.simulation.RoutePlayer;
 import com.chuansuo.utils.AppUtils;
 
 import org.junit.Test;
@@ -34,11 +41,77 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 import static org.junit.Assume.assumeTrue;
+import static androidx.test.espresso.Espresso.onView;
+import static androidx.test.espresso.action.ViewActions.click;
+import static androidx.test.espresso.matcher.ViewMatchers.withId;
+import static androidx.test.espresso.matcher.ViewMatchers.withText;
 
 /** 使用系统定位监听器验证模拟位置发布和停止后的真实定位恢复。开发：YH（定位服务引用调整） */
 @RunWith(AndroidJUnit4.class)
 public class SimulationDeviceTest {
     private static final Coordinate FIRST_POSITION = new Coordinate(116.397123456789, 39.908123456789, 55);
+
+    @Test
+    public void homeRouteControlsPublishNodeAndSliderSeeksToSystemLocation() throws Exception {
+        Context context = requireLocationTestDevice();
+        assumeTrue("Accept the map privacy agreement on the test device first", AppConsent.isAccepted(context));
+        LibraryItem route = new LibraryItem("地图播放测试", true);
+        Coordinate node = new Coordinate(116.399, 39.909, 10, null, 0, "地图测试节点");
+        route.points.add(FIRST_POSITION);
+        route.points.add(node);
+        route.points.add(new Coordinate(116.400, 39.907, 55, null, 1, ""));
+        route.points.add(new Coordinate(116.402, 39.906, 55, null, 1, ""));
+        long routeId;
+        try (LibraryRepository db = new LibraryRepository(context)) {
+            routeId = db.save(route);
+        }
+        LocationManager manager = context.getSystemService(LocationManager.class);
+        BlockingQueue<Location> updates = new LinkedBlockingQueue<>();
+        LocationListener listener = listenForGps(manager, updates);
+        try (ActivityScenario<MainActivity> activity = ActivityScenario.launch(MainActivity.class)) {
+            activity.onActivity(screen -> LocationSimulationService.startRoute(screen, routeId));
+            awaitRouteState(RoutePlayer.State.RUNNING);
+            onView(withId(R.id.map_pause_route)).perform(click());
+            awaitRouteState(RoutePlayer.State.PAUSED);
+            updates.clear();
+
+            onView(withId(R.id.map_route_nodes)).perform(click());
+            onView(withText(context.getString(R.string.map_route_named_node,
+                    context.getString(R.string.map_route_node_number, 2), node.name))).perform(click());
+            awaitPosition(updates, node);
+
+            onView(withId(R.id.map_route_progress)).perform(new GeneralSwipeAction(Swipe.SLOW, view -> {
+                SeekBar slider = (SeekBar) view;
+                int[] origin = new int[2];
+                slider.getLocationOnScreen(origin);
+                float trackWidth = slider.getWidth() - slider.getPaddingLeft() - slider.getPaddingRight();
+                return new float[]{origin[0] + slider.getPaddingLeft() + trackWidth * slider.getProgress() / slider.getMax(),
+                        origin[1] + slider.getHeight() / 2f};
+            }, view -> {
+                int[] origin = new int[2];
+                view.getLocationOnScreen(origin);
+                return new float[]{origin[0] + view.getPaddingLeft(), origin[1] + view.getHeight() / 2f};
+            }, Press.FINGER));
+            awaitPosition(updates, FIRST_POSITION);
+            assertEquals(RoutePlayer.State.PAUSED, LocationSimulationService.routePlayback().playback.state);
+        } finally {
+            manager.removeUpdates(listener);
+            stopActiveSimulation(context);
+            try (LibraryRepository db = new LibraryRepository(context)) {
+                db.delete(routeId);
+            }
+        }
+    }
+
+    private static void awaitRouteState(RoutePlayer.State expected) {
+        long deadline = SystemClock.elapsedRealtime() + 8000;
+        while (SystemClock.elapsedRealtime() < deadline) {
+            LocationSimulationService.RoutePlayback route = LocationSimulationService.routePlayback();
+            if (route != null && route.playback.state == expected) return;
+            SystemClock.sleep(50);
+        }
+        fail("Route did not reach " + expected + ". " + LocationSimulationService.status());
+    }
 
     @Test
     public void fixedPositionAndReplacementReachSystemListenerWithOriginalCoordinates() throws Exception {

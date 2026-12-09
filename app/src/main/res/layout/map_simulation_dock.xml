@@ -48,17 +48,44 @@
         android:textSize="13sp"
         android:visibility="gone" />
 
-    <ProgressBar
-        android:id="@+id/map_route_progress"
-        style="?android:attr/progressBarStyleHorizontal"
+    <LinearLayout
+        android:id="@+id/map_route_controls"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:gravity="center_vertical"
         android:layout_marginTop="5dp"
-        android:contentDescription="@string/map_route_progress_description"
-        android:max="100"
-        android:progressBackgroundTint="@color/ui_soft"
-        android:progressTint="@color/colorPrimary"
-        android:visibility="gone" />
+        android:orientation="horizontal"
+        android:visibility="gone">
+
+        <SeekBar
+            android:id="@+id/map_route_progress"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_weight="1"
+            android:contentDescription="@string/map_route_progress_description"
+            android:max="1000"
+            android:progressBackgroundTint="@color/ui_line"
+            android:progressTint="@color/colorPrimary"
+            android:saveEnabled="false"
+            android:thumbTint="@color/colorPrimary" />
+
+        <android.widget.Button
+            android:id="@+id/map_route_nodes"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/map_secondary_action"
+            android:backgroundTint="@null"
+            android:defaultFocusHighlightEnabled="false"
+            android:minHeight="48dp"
+            android:minWidth="0dp"
+            android:paddingHorizontal="10dp"
+            android:stateListAnimator="@null"
+            android:text="@string/map_route_choose_node"
+            android:textAllCaps="false"
+            android:textColor="@color/ui_ink"
+            android:textSize="14sp" />
+    </LinearLayout>
 
     <include
         android:id="@+id/map_point_detail"
@@ -88,16 +115,18 @@
             android:textColor="@color/ui_on_primary"
             android:textSize="14sp" />
 
-        <Button
+        <android.widget.Button
             android:id="@+id/input_pos"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="8dp"
             android:background="@drawable/map_secondary_action"
             android:backgroundTint="@null"
+            android:defaultFocusHighlightEnabled="false"
             android:minHeight="48dp"
             android:minWidth="0dp"
             android:paddingHorizontal="10dp"
+            android:stateListAnimator="@null"
             android:text="@string/map_input_short"
             android:textAllCaps="false"
             android:textColor="@color/ui_ink"
@@ -119,16 +148,18 @@
             android:textSize="14sp"
             android:visibility="gone" />
 
-        <Button
+        <android.widget.Button
             android:id="@+id/map_pause_route"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="8dp"
             android:background="@drawable/map_secondary_action"
             android:backgroundTint="@null"
+            android:defaultFocusHighlightEnabled="false"
             android:minHeight="48dp"
             android:minWidth="0dp"
             android:paddingHorizontal="10dp"
+            android:stateListAnimator="@null"
             android:text="@string/map_pause"
             android:textAllCaps="false"
             android:textColor="@color/ui_ink"

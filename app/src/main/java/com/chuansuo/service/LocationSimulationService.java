@@ -40,6 +40,7 @@ import com.elvishew.xlog.XLog;
 
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongConsumer;
 
 /**
  * 管理模拟定位会话、位置发布和停止后的测试定位源清理。
@@ -61,12 +62,32 @@ public class LocationSimulationService extends Service {
         final State state;
         final Coordinate position;
         final String detail;
+        final RoutePlayback route;
 
         Status(long requestId, State state, Coordinate position, String detail) {
+            this(requestId, state, position, detail, null);
+        }
+
+        Status(long requestId, State state, Coordinate position, String detail, RoutePlayback route) {
             this.requestId = requestId;
             this.state = state;
             this.position = position;
             this.detail = detail;
+            this.route = route;
+        }
+    }
+
+    public static final class RoutePlayback {
+        public final long requestId;
+        public final Coordinate position;
+        public final RoutePlayer.Playback playback;
+        private final float speed;
+
+        private RoutePlayback(long requestId, SimulationEngine.Sample sample) {
+            this.requestId = requestId;
+            position = sample.position;
+            playback = sample.route;
+            speed = sample.speed;
         }
     }
 
@@ -111,7 +132,7 @@ public class LocationSimulationService extends Service {
     private final SimulationEngine engine = new SimulationEngine();
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final SimulationBinder binder = new SimulationBinder();
-    private final Runnable nextFrame = this::publishNextFrame;
+    private final Runnable nextFrame = () -> publishFrame(null);
     private NotificationManager notificationManager;
     private JoyStick joystick;
     private boolean foreground;
@@ -163,9 +184,20 @@ public class LocationSimulationService extends Service {
         return route != null && route.state() == RoutePlayer.State.FINISHED;
     }
 
-    public static Double activeRouteProgress() {
-        RoutePlayer route = activeRoute();
-        return route == null ? null : route.progress();
+    public static RoutePlayback routePlayback() {
+        return published.route;
+    }
+
+    public static void seekRouteProgress(long request, double progress) {
+        LocationSimulationService service = active;
+        if (service != null && Double.isFinite(progress) && progress >= 0 && progress <= 1) {
+            service.seekRoute(request, now -> service.engine.seekRouteProgress(progress, now));
+        }
+    }
+
+    public static void seekRouteNode(long request, int index) {
+        LocationSimulationService service = active;
+        if (service != null) service.seekRoute(request, now -> service.engine.seekRouteNode(index, now));
     }
 
     public static Coordinate currentPosition() {
@@ -189,18 +221,17 @@ public class LocationSimulationService extends Service {
         }
         LocationSimulationService service = active;
         if (service == null) return "模拟服务未启动";
-        RoutePlayer player = service.engine.route();
+        RoutePlayback route = current.route;
         String message;
-        if (player == null) {
+        if (route == null) {
             message = service.engine.mode() == SimulationEngine.Mode.JOYSTICK
                     ? "摇杆移动运行中" : "固定位置模拟运行中";
         } else {
-            RoutePlayer.State state = player.state();
+            RoutePlayer.State state = route.playback.state;
             String phase = state == RoutePlayer.State.RUNNING ? "移动中"
                     : state == RoutePlayer.State.PAUSED ? "已暂停" : "已到达终点";
             message = String.format(Locale.CHINA, "%s · %s · %.1f%% · %.1f 米/秒",
-                    service.routeName, phase, player.progress() * 100,
-                    state == RoutePlayer.State.RUNNING ? player.speed() : 0);
+                    service.routeName, phase, route.playback.progress * 100, route.speed);
         }
         return current.state == State.DEGRADED ? message + " · " + current.detail : message;
     }
@@ -352,7 +383,7 @@ public class LocationSimulationService extends Service {
             }
             publisher.prepare(() -> isCurrent(request));
             publishingRequestId = request;
-            publishNextFrame();
+            publishFrame(null);
         } catch (IllegalArgumentException e) {
             ui.post(() -> endSession(request, State.FAILED, e.getMessage()));
         } catch (RuntimeException e) {
@@ -387,7 +418,15 @@ public class LocationSimulationService extends Service {
                 && (status.state == State.STARTING || status.state.isRunning());
     }
 
-    private void publishNextFrame() {
+    private void seekRoute(long request, LongConsumer seek) {
+        LocationWorker.handler.post(() -> {
+            if (!isCurrent(request) || publishingRequestId != request || engine.route() == null) return;
+            LocationWorker.handler.removeCallbacks(nextFrame);
+            publishFrame(seek);
+        });
+    }
+
+    private void publishFrame(LongConsumer seek) {
         long request = publishingRequestId;
         if (!isCurrent(request)) return;
         Frame frame;
@@ -402,8 +441,9 @@ public class LocationSimulationService extends Service {
                 return;
             }
             long elapsedNanos = SystemClock.elapsedRealtimeNanos();
-            frame = new Frame(engine.sample(elapsedNanos / 1_000_000L),
-                    System.currentTimeMillis(), elapsedNanos);
+            long elapsedMillis = elapsedNanos / 1_000_000L;
+            if (seek != null) seek.accept(elapsedMillis);
+            frame = new Frame(engine.sample(elapsedMillis), System.currentTimeMillis(), elapsedNanos);
             result = publisher.send(frame, () -> isCurrent(request));
             if (!isCurrent(request)) return;
             // 发布期间模拟定位授权若被撤销，Android 可能丢弃该次更新。
@@ -420,7 +460,7 @@ public class LocationSimulationService extends Service {
             failSession(request, "发送模拟位置失败，请重试");
             return;
         }
-        ui.post(() -> acceptFrame(request, frame.sample.position, result));
+        ui.post(() -> acceptFrame(request, frame.sample, result));
         LocationWorker.handler.postDelayed(nextFrame, UPDATE_INTERVAL_MILLIS);
     }
 
@@ -433,13 +473,15 @@ public class LocationSimulationService extends Service {
         ui.post(() -> endSession(request, State.FAILED, reason));
     }
 
-    private void acceptFrame(long request, Coordinate position, LocationPublisher.Result result) {
+    private void acceptFrame(long request, SimulationEngine.Sample sample, LocationPublisher.Result result) {
         if (!isCurrent(request)) return;
         Status previous = published;
         State state = result.gps && result.network ? State.RUNNING : State.DEGRADED;
         String detail = state == State.RUNNING ? ""
                 : result.gps ? "仅 GPS 模拟可用" : "仅网络定位模拟可用";
-        published = new Status(request, state, position, detail);
+        Coordinate position = sample.position;
+        RoutePlayback route = sample.route == null ? null : new RoutePlayback(request, sample);
+        published = new Status(request, state, position, detail, route);
         if (previous.state == State.STARTING) {
             if (!firstOverlayShown && Settings.canDrawOverlays(this)) {
                 firstOverlayShown = true;

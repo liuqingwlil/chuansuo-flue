@@ -2,11 +2,27 @@ package com.chuansuo.simulation;
 
 import com.chuansuo.model.Coordinate;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /** Clock-driven playback; separate GPX segments are never joined by a fake line. */
 public final class RoutePlayer {
     public enum State { RUNNING, PAUSED, FINISHED }
+
+    public static final class Playback {
+        public final List<Coordinate> points;
+        public final State state;
+        public final double progress;
+        public final int reachedNode;
+
+        private Playback(List<Coordinate> points, State state, double progress, int reachedNode) {
+            this.points = points;
+            this.state = state;
+            this.progress = progress;
+            this.reachedNode = reachedNode;
+        }
+    }
+
     private final List<Coordinate> points;
     private final double[] cumulative;
     private final double total;
@@ -15,11 +31,13 @@ public final class RoutePlayer {
     private double traveled;
     private long lastMillis;
     private double bearing;
+    private int reachedNode;
+    private int selectedNode = -1;
     private State state = State.RUNNING;
 
     public RoutePlayer(List<Coordinate> source, double speed, boolean loop, long now) {
         if (source.size() < 2) throw new IllegalArgumentException("线路至少需要两个节点");
-        points = new ArrayList<>(source);
+        points = Collections.unmodifiableList(new ArrayList<>(source));
         cumulative = new double[points.size()];
         for (int i = 1; i < points.size(); i++) {
             cumulative[i] = cumulative[i - 1] + (points.get(i).segment == points.get(i - 1).segment
@@ -34,7 +52,8 @@ public final class RoutePlayer {
 
     public synchronized Coordinate tick(long now) {
         if (now < lastMillis) now = lastMillis;
-        if (state == State.RUNNING) {
+        if (state == State.RUNNING && now > lastMillis) {
+            selectedNode = -1;
             traveled += speed * (now - lastMillis) / 1000.0;
             if (traveled >= total) {
                 if (loop) traveled %= total;
@@ -42,18 +61,47 @@ public final class RoutePlayer {
             }
         }
         lastMillis = now;
-        if (traveled >= total) return points.get(points.size() - 1);
-        for (int i = 1; i < points.size(); i++) {
-            if (cumulative[i] > traveled) {
-                Coordinate start = points.get(i - 1);
-                Coordinate end = points.get(i);
-                double fraction = (traveled - cumulative[i - 1]) / (cumulative[i] - cumulative[i - 1]);
-                Coordinate position = fraction == 0 ? start : start.interpolate(end, fraction);
-                bearing = position.bearingTo(end);
-                return position;
-            }
+        if (selectedNode >= 0) {
+            reachedNode = selectedNode;
+            Coordinate point = points.get(selectedNode);
+            int next = selectedNode + 1;
+            bearing = next < points.size() && cumulative[next] > traveled ? point.bearingTo(points.get(next)) : 0;
+            return point;
         }
-        return points.get(points.size() - 1);
+        // The last node at a given distance is the start of the next GPX segment at a break.
+        int low = 1, high = cumulative.length;
+        while (low < high) {
+            int mid = (low + high) >>> 1;
+            if (cumulative[mid] <= traveled) low = mid + 1;
+            else high = mid;
+        }
+        reachedNode = low - 1;
+        Coordinate start = points.get(reachedNode);
+        if (low == points.size()) return start;
+        Coordinate end = points.get(low);
+        double fraction = (traveled - cumulative[reachedNode]) / (cumulative[low] - cumulative[reachedNode]);
+        Coordinate position = fraction == 0 ? start : start.interpolate(end, fraction);
+        bearing = position.bearingTo(end);
+        return position;
+    }
+
+    synchronized void seekProgress(double progress, long now) {
+        if (!Double.isFinite(progress) || progress < 0 || progress > 1) return;
+        int node = progress == 0 ? 0 : progress == 1 ? points.size() - 1 : -1;
+        seek(total * progress, node, now);
+    }
+
+    synchronized void seekNode(int index, long now) {
+        if (index < 0 || index >= points.size()) return;
+        seek(cumulative[index], index, now);
+    }
+
+    private void seek(double distance, int node, long now) {
+        traveled = distance;
+        selectedNode = node;
+        lastMillis = Math.max(lastMillis, now);
+        if (!loop && node == points.size() - 1) state = State.FINISHED;
+        else if (state == State.FINISHED) state = State.PAUSED;
     }
 
     public synchronized void pause(long now) { tick(now); if (state == State.RUNNING) state = State.PAUSED; }
@@ -64,6 +112,7 @@ public final class RoutePlayer {
         speed = value;
     }
     public synchronized double progress() { return traveled / total; }
+    synchronized Playback playback() { return new Playback(points, state, progress(), reachedNode); }
     synchronized double bearing() { return bearing; }
     public synchronized State state() { return state; }
     public synchronized double speed() { return speed; }

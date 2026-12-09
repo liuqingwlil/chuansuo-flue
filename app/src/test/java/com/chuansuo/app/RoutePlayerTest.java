@@ -86,4 +86,72 @@ public class RoutePlayerTest {
         SimulationEngine e = new SimulationEngine(); e.startRoute(new RoutePlayer(line(), 10, false, 0));
         e.setJoystickInput(false, 0, 0, 0); assertEquals(SimulationEngine.Mode.ROUTE, e.mode());
     }
+
+    @Test public void seekingWhileRunningPublishesTheTargetAndContinuesFromIt() {
+        List<Coordinate> points = line();
+        SimulationEngine engine = new SimulationEngine();
+        engine.startRoute(new RoutePlayer(points, 10, false, 0));
+        engine.sample(1000);
+
+        engine.seekRouteProgress(.75, 2000);
+        SimulationEngine.Sample target = engine.sample(2000);
+
+        assertEquals(.75, target.route.progress, 1e-9);
+        assertEquals(1, target.route.reachedNode);
+        assertEquals(.0015, target.position.longitude, 1e-9);
+        assertEquals(RoutePlayer.State.RUNNING, target.route.state);
+        assertEquals(10, target.position.distanceTo(engine.sample(3000).position), .001);
+    }
+
+    @Test public void pausedNodeSeekDistinguishesEqualProgressAtAGpxSegmentBreak() {
+        Coordinate start = new Coordinate(0, 0, 0, null, 0, "");
+        Coordinate firstEnd = new Coordinate(.001, 0, 0, null, 0, "");
+        Coordinate nextStart = new Coordinate(1, 0, 0, null, 1, "");
+        Coordinate end = new Coordinate(1.001, 0, 0, null, 1, "");
+        SimulationEngine engine = new SimulationEngine();
+        engine.startRoute(new RoutePlayer(Arrays.asList(start, firstEnd, nextStart, end), 10, false, 0));
+        engine.pause(1000);
+
+        engine.seekRouteNode(1, 2000);
+        SimulationEngine.Sample first = engine.sample(2500);
+        engine.seekRouteNode(2, 3000);
+        SimulationEngine.Sample second = engine.sample(3500);
+
+        assertSame(firstEnd, first.position);
+        assertSame(nextStart, second.position);
+        assertEquals(first.route.progress, second.route.progress, 0);
+        assertEquals(1, first.route.reachedNode);
+        assertEquals(2, second.route.reachedNode);
+        assertEquals(RoutePlayer.State.PAUSED, second.route.state);
+        assertEquals(0, second.speed, 0);
+    }
+
+    @Test public void rewindingACompletedRouteWaitsForResume() {
+        List<Coordinate> points = line();
+        SimulationEngine engine = new SimulationEngine();
+        engine.startRoute(new RoutePlayer(points, 10, false, 0));
+        engine.seekRouteProgress(1, 500);
+        SimulationEngine.Sample end = engine.sample(500);
+        assertSame(points.get(2), end.position);
+        assertEquals(RoutePlayer.State.FINISHED, end.route.state);
+
+        engine.seekRouteProgress(0, 1000);
+        SimulationEngine.Sample start = engine.sample(5000);
+        assertSame(points.get(0), start.position);
+        assertEquals(RoutePlayer.State.PAUSED, start.route.state);
+        engine.resume(6000);
+        assertEquals(10, start.position.distanceTo(engine.sample(7000).position), .001);
+    }
+
+    @Test public void seekingToTheLoopEndpointPublishesItBeforeWrapping() {
+        List<Coordinate> points = line();
+        SimulationEngine engine = new SimulationEngine();
+        engine.startRoute(new RoutePlayer(points, 10, true, 0));
+        engine.seekRouteProgress(1, 500);
+        SimulationEngine.Sample end = engine.sample(500);
+        assertSame(points.get(2), end.position);
+        assertEquals(1, end.route.progress, 0);
+        assertEquals(RoutePlayer.State.RUNNING, end.route.state);
+        assertEquals(10, points.get(0).distanceTo(engine.sample(1500).position), .001);
+    }
 }

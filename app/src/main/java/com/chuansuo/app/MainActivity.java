@@ -1,6 +1,7 @@
 package com.chuansuo.app;
 
 import android.Manifest;
+import android.annotation.SuppressLint;
 import android.content.pm.PackageManager;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -27,16 +28,19 @@ import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.Menu;
 import android.view.MenuItem;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
+import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
-import android.widget.ProgressBar;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
+import android.widget.SeekBar;
 import android.widget.SimpleAdapter;
 import android.widget.TextView;
 
@@ -62,6 +66,7 @@ import com.baidu.mapapi.map.MapStatus;
 import com.baidu.mapapi.map.MapStatusUpdate;
 import com.baidu.mapapi.map.MapStatusUpdateFactory;
 import com.baidu.mapapi.map.MapView;
+import com.baidu.mapapi.map.Marker;
 import com.baidu.mapapi.map.MarkerOptions;
 import com.baidu.mapapi.map.MyLocationConfiguration;
 import com.baidu.mapapi.map.MyLocationData;
@@ -89,6 +94,8 @@ import java.util.Map;
 
 import com.chuansuo.model.Coordinate;
 import com.chuansuo.service.LocationSimulationService;
+import com.chuansuo.service.LocationSimulationService.RoutePlayback;
+import com.chuansuo.simulation.RoutePlayer;
 import com.chuansuo.database.DataBaseHistoryLocation;
 import com.chuansuo.database.DataBaseHistorySearch;
 import com.chuansuo.utils.ShareUtils;
@@ -125,11 +132,14 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
     public final static BitmapDescriptor mMapIndicator = BitmapDescriptorFactory.fromResource(R.drawable.icon_gcoding);
     public static String mCurrentCity = null;
     private MapView mMapView;
-    private static BaiduMap mBaiduMap = null;
+    private BaiduMap mBaiduMap;
+    private Marker selectedMarker;
+    private RouteMapOverlay routeMap;
     private static LatLng mMarkLatLngMap;
     private static Coordinate mMarkWgs;
     private static String mMarkName;
     private static String mMarkAddress;
+    private static boolean focusSelectedHistory;
     private GeoCoder mGeoCoder;
     private final java.util.Set<GeoCoder> historyGeocoders = new java.util.HashSet<>();
     private SensorManager mSensorManager;
@@ -162,7 +172,10 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
     private View mPointDetail;
     private TextView mPointName;
     private TextView mPointAddress;
-    private ProgressBar mRouteProgress;
+    private SeekBar mRouteProgress;
+    private View mRouteControls;
+    private long routeSeekRequest;
+    private int routeSeekStart;
     private int renderedSimulationAction;
     private TextView mPointGps;
     private TextView mPointBaidu;
@@ -282,6 +295,12 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
     protected void onResume() {
         XLog.i("MainActivity: onResume");
         mMapView.onResume();
+        updateSelectedMarker();
+        if (focusSelectedHistory && mMarkLatLngMap != null) {
+            focusSelectedHistory = false;
+            centerOnNextLocation = false;
+            mBaiduMap.setMapStatus(MapStatusUpdateFactory.newLatLng(mMarkLatLngMap));
+        }
         startDeviceLocation();
         if (mSensorManager != null) {
             if (mSensorAccelerometer != null) {
@@ -327,6 +346,7 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
         // 退出时销毁定位
         if (mLocClient != null) mLocClient.stop();
         // 关闭定位图层
+        routeMap.destroy();
         mBaiduMap.setMyLocationEnabled(false);
         mMapView.onDestroy();
 
@@ -575,6 +595,7 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
         mMapView = findViewById(R.id.bdMapView);
         mMapView.showZoomControls(false);
         mBaiduMap = mMapView.getMap();
+        routeMap = new RouteMapOverlay(this, mBaiduMap);
         mBaiduMap.setMapType(BaiduMap.MAP_TYPE_NORMAL);
         mBaiduMap.setMyLocationEnabled(true);
         mBaiduMap.setOnMapTouchListener(event -> {
@@ -783,7 +804,7 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
         mBaiduMap.setMyLocationData(display.build());
         mBaiduMap.setMyLocationConfiguration(new MyLocationConfiguration(
                 MyLocationConfiguration.LocationMode.NORMAL, true, null));
-        if (centerOnNextLocation || (isFirstLoc && mMarkWgs == null)) resetMap();
+        if (centerOnNextLocation || (isFirstLoc && mMarkWgs == null && !LocationSimulationService.hasActiveRoute())) resetMap();
         centerOnNextLocation = false;
         isFirstLoc = false;
         updateSimulationDock();
@@ -920,19 +941,27 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
     //标定选择的位置
     private void markMap() {
         centerOnNextLocation = false;
-        if (mMarkLatLngMap != null && mBaiduMap != null) {
-            MarkerOptions ooA = new MarkerOptions().position(mMarkLatLngMap).icon(mMapIndicator);
-            mBaiduMap.clear();
-            mBaiduMap.addOverlay(ooA);
-        }
+        updateSelectedMarker();
         updateSimulationDock();
     }
 
+    private void updateSelectedMarker() {
+        if (mMarkLatLngMap == null) {
+            if (selectedMarker != null) selectedMarker.remove();
+            selectedMarker = null;
+        } else if (selectedMarker == null) {
+            selectedMarker = (Marker) mBaiduMap.addOverlay(new MarkerOptions().position(mMarkLatLngMap)
+                    .icon(mMapIndicator).zIndex(3));
+        } else if (!mMarkLatLngMap.equals(selectedMarker.getPosition())) {
+            selectedMarker.setPosition(mMarkLatLngMap);
+        }
+    }
+
     private void resetMap() {
-        mBaiduMap.clear();
         setSelectedPoint(null, null);
         mMarkName = null;
         mMarkAddress = null;
+        updateSelectedMarker();
         updateSimulationDock();
         if (!hasCurrentLocation) return;
 
@@ -948,12 +977,7 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
             mMarkName = name;
             mMarkAddress = null;
             setSelectedPoint(mapPoint, point);
-            MarkerOptions marker = new MarkerOptions().position(mapPoint).icon(mMapIndicator);
-            if (mBaiduMap != null) {
-                mBaiduMap.clear();
-                mBaiduMap.addOverlay(marker);
-                mBaiduMap.setMapStatus(MapStatusUpdateFactory.newLatLng(mapPoint));
-            }
+            focusSelectedHistory = true;
             return true;
         } catch (RuntimeException error) {
             XLog.e("ERROR: showHistoryLocation");
@@ -973,6 +997,7 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
         mPointName = findViewById(R.id.poi_address);
         mPointAddress = findViewById(R.id.poi_subtitle);
         mRouteProgress = findViewById(R.id.map_route_progress);
+        mRouteControls = findViewById(R.id.map_route_controls);
         mPointGps = findViewById(R.id.poi_coordinates_gps);
         mPointBaidu = findViewById(R.id.poi_coordinates_baidu);
 
@@ -997,6 +1022,7 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
             updateSimulationDock();
         });
         mPauseButton.setOnClickListener(v -> LocationSimulationService.control(this, LocationSimulationService.ACTION_TOGGLE, 0));
+        initRouteControls();
 
         Button save = findViewById(R.id.poi_save);
         Button copy = findViewById(R.id.poi_copy);
@@ -1026,6 +1052,81 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
         updateSimulationDock();
     }
 
+    @SuppressLint("ClickableViewAccessibility")
+    private void initRouteControls() {
+        Button nodes = findViewById(R.id.map_route_nodes);
+        nodes.setOnClickListener(v -> showRouteNodes());
+        underlineOnFocus(nodes);
+        mRouteProgress.setKeyProgressIncrement(10);
+        // Observe cancellation without consuming events handled by the native seek bar.
+        mRouteProgress.setOnTouchListener((view, event) -> {
+            if (event.getActionMasked() == MotionEvent.ACTION_CANCEL) routeSeekRequest = 0;
+            return false;
+        });
+        mRouteProgress.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                if (!fromUser) return;
+                RoutePlayback route = LocationSimulationService.routePlayback();
+                if (route == null) return;
+                if (routeSeekRequest == 0) {
+                    LocationSimulationService.seekRouteProgress(route.requestId, progress / (double) bar.getMax());
+                } else if (routeSeekRequest == route.requestId) {
+                    showSeekPreview();
+                }
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar bar) {
+                RoutePlayback route = LocationSimulationService.routePlayback();
+                routeSeekRequest = route == null ? 0 : route.requestId;
+                routeSeekStart = bar.getProgress();
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar bar) {
+                long request = routeSeekRequest;
+                routeSeekRequest = 0;
+                if (request != 0 && bar.getProgress() != routeSeekStart) {
+                    LocationSimulationService.seekRouteProgress(request, bar.getProgress() / (double) bar.getMax());
+                }
+                updateText(mDockStatus, LocationSimulationService.status());
+            }
+        });
+    }
+
+    private void showSeekPreview() {
+        double percent = 100.0 * mRouteProgress.getProgress() / mRouteProgress.getMax();
+        updateText(mDockStatus, getString(R.string.map_route_seek_preview, percent));
+    }
+
+    private void showRouteNodes() {
+        RoutePlayback route = LocationSimulationService.routePlayback();
+        if (route == null) return;
+        List<Coordinate> points = route.playback.points;
+        BaseAdapter adapter = new BaseAdapter() {
+            @Override public int getCount() { return points.size(); }
+            @Override public Coordinate getItem(int position) { return points.get(position); }
+            @Override public long getItemId(int position) { return position; }
+
+            @Override
+            public View getView(int position, View convertView, ViewGroup parent) {
+                TextView row = convertView == null ? (TextView) getLayoutInflater()
+                        .inflate(android.R.layout.simple_list_item_1, parent, false) : (TextView) convertView;
+                String label = position == 0 ? getString(R.string.map_route_first_node)
+                        : position == points.size() - 1 ? getString(R.string.map_route_last_node)
+                        : getString(R.string.map_route_node_number, position + 1);
+                String name = getItem(position).name;
+                row.setText(TextUtils.isEmpty(name) ? label : getString(R.string.map_route_named_node, label, name));
+                return row;
+            }
+        };
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(R.string.map_route_choose_node)
+                .setAdapter(adapter, (view, index) -> LocationSimulationService.seekRouteNode(route.requestId, index))
+                .setNegativeButton(android.R.string.cancel, null).show();
+        dialog.getListView().setSelection(route.playback.reachedNode);
+    }
+
     private void underlineOnFocus(TextView button) {
         button.setOnFocusChangeListener((view, focused) -> {
             int flags = button.getPaintFlags();
@@ -1049,9 +1150,10 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
         boolean showSimulationStatus = active || stopping || cleanupFailed || state == LocationSimulationService.State.FAILED;
         Coordinate current = LocationSimulationService.currentPosition();
         completePendingLocation(active, current);
-        boolean route = LocationSimulationService.hasActiveRoute();
-        boolean paused = route && LocationSimulationService.isActiveRoutePaused();
-        boolean finished = route && LocationSimulationService.isActiveRouteFinished();
+        RoutePlayback playback = LocationSimulationService.routePlayback();
+        boolean route = playback != null;
+        boolean paused = route && playback.playback.state == RoutePlayer.State.PAUSED;
+        boolean finished = route && playback.playback.state == RoutePlayer.State.FINISHED;
         boolean selected = mMarkWgs != null;
 
         if (running && !isServiceBound && mConnection != null) {
@@ -1081,7 +1183,9 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
         if (finished) dockTitle = R.string.map_route_finished;
         if (stopping || cleanupFailed) dockTitle = R.string.map_simulation_title;
         updateText(mDockTitle, getString(dockTitle));
-        if (showSimulationStatus) {
+        if (route && routeSeekRequest == playback.requestId) {
+            showSeekPreview();
+        } else if (showSimulationStatus) {
             updateText(mDockStatus, LocationSimulationService.status());
         } else if (deviceLocationStatus != 0) {
             String status = getString(deviceLocationStatus);
@@ -1107,9 +1211,13 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
         mJoystickButton.setVisibility(running && !route ? View.VISIBLE : View.GONE);
         updateText(mPauseButton, getString(paused ? R.string.map_resume : R.string.map_pause));
         mPauseButton.setVisibility(route && !finished ? View.VISIBLE : View.GONE);
-        Double routeProgress = LocationSimulationService.activeRouteProgress();
-        mRouteProgress.setVisibility(routeProgress == null ? View.GONE : View.VISIBLE);
-        if (routeProgress != null) mRouteProgress.setProgress((int) Math.round(routeProgress * 100));
+        mRouteControls.setVisibility(route ? View.VISIBLE : View.GONE);
+        if (route && routeSeekRequest != playback.requestId) {
+            mRouteProgress.setProgress((int) Math.round(playback.playback.progress * mRouteProgress.getMax()));
+        }
+        // Baidu's location layer can also receive mock GPS and cover the route marker.
+        if (mBaiduMap.isMyLocationEnabled() == route) mBaiduMap.setMyLocationEnabled(!route);
+        routeMap.render(playback);
         mPointDetail.setVisibility(selected ? View.VISIBLE : View.GONE);
         mUsePoint.setVisibility(selected && running ? View.VISIBLE : View.GONE);
         if (selected) {
@@ -1119,6 +1227,9 @@ public class MainActivity extends BaseActivity implements SensorEventListener {
             updateText(mPointAddress, mMarkAddress);
             updateText(mPointGps, getString(R.string.map_gps_coordinates, mMarkWgs.latitude, mMarkWgs.longitude));
             updateText(mPointBaidu, getString(R.string.map_baidu_coordinates, mMarkLatLngMap.latitude, mMarkLatLngMap.longitude));
+        }
+        if (route && mapBody.isShown() && !mapBody.isLayoutRequested()) {
+            routeMap.fitIfNeeded(mMapView.getWidth(), mMapView.getHeight());
         }
     }
 

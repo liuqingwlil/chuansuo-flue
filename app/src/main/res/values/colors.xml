@@ -7,6 +7,7 @@
     <color name="ui_surface">#FFFEFA</color>
     <color name="ui_ink">#173733</color>
     <color name="ui_muted">#55645B</color>
+    <color name="map_route_remaining">#89968D</color>
     <color name="ui_line">#DEDCD1</color>
     <color name="ui_soft">#E9EEE5</color>
     <color name="ui_pin">#A94F35</color>
