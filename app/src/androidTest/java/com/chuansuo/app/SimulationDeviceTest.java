@@ -1,19 +1,26 @@
 package com.chuansuo.app;
 
 import android.Manifest;
+import android.app.AppOpsManager;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
 import android.os.Bundle;
+import android.os.Handler;
 import android.os.Looper;
+import android.os.Process;
 import android.os.SystemClock;
+import android.provider.Settings;
 import android.util.Log;
 import android.view.WindowManager;
 import android.widget.SeekBar;
 
 import androidx.core.location.LocationCompat;
+import androidx.preference.PreferenceManager;
+import androidx.preference.SwitchPreferenceCompat;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.espresso.action.GeneralSwipeAction;
 import androidx.test.espresso.action.Press;
@@ -24,6 +31,9 @@ import androidx.test.platform.app.InstrumentationRegistry;
 import com.chuansuo.database.LibraryRepository;
 import com.chuansuo.model.Coordinate;
 import com.chuansuo.model.LibraryItem;
+import com.chuansuo.root.RootCompatibility;
+import com.chuansuo.root.RootMockLocationClient;
+import com.chuansuo.root.RootModeManager;
 import com.chuansuo.service.LocationSimulationService;
 import com.chuansuo.simulation.RoutePlayer;
 import com.chuansuo.utils.AppUtils;
@@ -34,6 +44,7 @@ import org.junit.runner.RunWith;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -49,7 +60,7 @@ import static androidx.test.espresso.matcher.ViewMatchers.withText;
 /** 使用系统定位监听器验证模拟位置发布和停止后的真实定位恢复。开发：YH（定位服务引用调整） */
 @RunWith(AndroidJUnit4.class)
 public class SimulationDeviceTest {
-    private static final Coordinate FIRST_POSITION = new Coordinate(116.397123456789, 39.908123456789, 55);
+    static final Coordinate FIRST_POSITION = new Coordinate(116.397123456789, 39.908123456789, 55);
 
     @Test
     public void homeRouteControlsPublishNodeAndSliderSeeksToSystemLocation() throws Exception {
@@ -175,7 +186,274 @@ public class SimulationDeviceTest {
         }
     }
 
-    private static Context requireLocationTestDevice() {
+    /** 仅在显式传入 -e verifyK60Phone true 时验证 K60 的系统设置和定位发布。 */
+    @Test
+    public void k60PhoneReadingsAfterLeavingSettings() throws Exception {
+        assumeTrue("true".equals(InstrumentationRegistry.getArguments().getString("verifyK60Phone")));
+        assertEquals(RootCompatibility.SUPPORTED, RootCompatibility.current());
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        assertTrue(AppConsent.isAccepted(context));
+        assertTrue(AppUtils.isAllowMockLocation(context));
+        assertTrue(AppUtils.isLocationEnabled(context));
+        assertEquals(PackageManager.PERMISSION_GRANTED, context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION));
+        assertEquals(LocationSimulationService.State.IDLE, LocationSimulationService.state());
+        String original = developerOptions(context);
+        Log.i("K60ModeProbe", "mode=root-switch-on before developer=" + original);
+        LocationManager manager = context.getSystemService(LocationManager.class);
+        AtomicReference<RootModeManager.State> initial = new AtomicReference<>();
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() ->
+                initial.set(RootModeManager.get(context).state().getValue()));
+        logRootMode(context, "root-switch-on initial", initial.get());
+        try {
+            try (ActivityScenario<SettingsActivity> settings = ActivityScenario.launch(SettingsActivity.class)) {
+                RootModeDeviceTest.requestAndVerify(settings, context);
+                settings.onActivity(screen -> {
+                    FragmentSettings fragment = (FragmentSettings) screen.getSupportFragmentManager()
+                            .findFragmentById(R.id.settings);
+                    SwitchPreferenceCompat option = fragment.findPreference("setting_root_developer_options");
+                    assertNotNull(option);
+                    assertTrue(option.isShown());
+                    assertTrue(option.isEnabled());
+                    if (!option.isChecked()) option.performClick();
+                    assertTrue(option.isChecked());
+                });
+            }
+            assertEquals(original, developerOptions(context));
+            try (ActivityScenario<MainActivity> map = ActivityScenario.launch(MainActivity.class)) {
+                Handler watchdog = new Handler(Looper.getMainLooper());
+                BlockingQueue<Location> updates = new LinkedBlockingQueue<>();
+                LocationListener listener = listenForGps(manager, updates);
+                try {
+                    map.onActivity(screen -> startTimedSession(screen, watchdog));
+                    awaitPosition(updates, FIRST_POSITION);
+                    Location sample = awaitPosition(updates, FIRST_POSITION);
+                    assertTrue(LocationSimulationService.isRunning());
+                    assertEquals("0", developerOptions(context));
+                    assertTrue(AppUtils.isAllowMockLocation(context));
+                    Log.i("K60ModeProbe", "mode=root-switch-on during developer=" + developerOptions(context)
+                            + " mock=" + LocationCompat.isMock(sample));
+                } finally {
+                    try {
+                        stopActiveSimulation(context);
+                        assertNoMockUpdatesAfter(updates, awaitStopped(manager));
+                    } finally {
+                        watchdog.removeCallbacksAndMessages(null);
+                        manager.removeUpdates(listener);
+                    }
+                }
+                assertEquals(original, developerOptions(context));
+                assertTrue(AppUtils.isAllowMockLocation(context));
+                Log.i("K60ModeProbe", "mode=root-switch-on after developer=" + developerOptions(context)
+                        + " service=" + LocationSimulationService.state());
+            }
+        } finally {
+            restoreRootMode(context, initial.get());
+            logRootMode(context, "root-switch-on final", rootState(context));
+        }
+    }
+
+    @Test
+    public void normalModePreservesDeveloperOptions() throws Exception {
+        assumeTrue("true".equals(InstrumentationRegistry.getArguments().getString("verifyK60Modes")));
+        verifyDeveloperOptionsPreserved(false);
+    }
+
+    @Test
+    public void rootModeWithSwitchOffPreservesDeveloperOptions() throws Exception {
+        assumeTrue("true".equals(InstrumentationRegistry.getArguments().getString("verifyK60Modes")));
+        verifyDeveloperOptionsPreserved(true);
+    }
+
+    /** 仅供已明确确认原模式的设备验收收尾，仍需通过真实 Root 授权。 */
+    @Test
+    public void restoreK60RootSelection() {
+        Bundle arguments = InstrumentationRegistry.getArguments();
+        assumeTrue("true".equals(arguments.getString("restoreK60RootSelection")));
+        String closeArgument = arguments.getString("restoreCloseDeveloperOptions");
+        assertTrue("Specify restoreCloseDeveloperOptions as true or false",
+                "true".equals(closeArgument) || "false".equals(closeArgument));
+        assertEquals(RootCompatibility.SUPPORTED, RootCompatibility.current());
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        assertEquals(LocationSimulationService.State.IDLE, LocationSimulationService.state());
+        String original = developerOptions(context);
+        int originalMockOp = mockAppOp(context);
+        logRootMode(context, "explicit-restore initial", rootState(context));
+        verifyRootAccess(context);
+        boolean close = Boolean.parseBoolean(closeArgument);
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() ->
+                RootModeManager.get(context).setCloseDeveloperOptions(close));
+        assertTrue(rootState(context).rootSelected);
+        assertEquals(close, rootState(context).closeDeveloperOptions);
+        flushRootPreferences(context, rootState(context));
+        logRootMode(context, "explicit-restore final", rootState(context));
+        assertEquals(original, developerOptions(context));
+        assertEquals(originalMockOp, mockAppOp(context));
+    }
+
+    /** 直接通过应用服务操作，不依赖 Activity、屏幕解锁或修改系统授权。 */
+    private static void verifyDeveloperOptionsPreserved(boolean rootMode) throws Exception {
+        assertEquals(RootCompatibility.SUPPORTED, RootCompatibility.current());
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        assertTrue(AppConsent.isAccepted(context));
+        assertTrue(AppUtils.isAllowMockLocation(context));
+        assertTrue(AppUtils.isLocationEnabled(context));
+        assertEquals(PackageManager.PERMISSION_GRANTED,
+                context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION));
+        assertEquals(LocationSimulationService.State.IDLE, LocationSimulationService.state());
+        RootModeManager.State initial = rootState(context);
+        String original = developerOptions(context);
+        int originalMockOp = mockAppOp(context);
+        String mode = rootMode ? "root-switch-off" : "normal";
+        logRootMode(context, mode + " initial", initial);
+        LocationManager manager = context.getSystemService(LocationManager.class);
+        BlockingQueue<Location> updates = new LinkedBlockingQueue<>();
+        LocationListener listener = listenForGps(manager, updates);
+        Handler watchdog = new Handler(Looper.getMainLooper());
+        try {
+            if (rootMode) {
+                verifyRootAccess(context);
+                InstrumentationRegistry.getInstrumentation().runOnMainSync(() ->
+                        RootModeManager.get(context).setCloseDeveloperOptions(false));
+                assertTrue(rootState(context).isVerified());
+                assertFalse(rootState(context).closeDeveloperOptions);
+            } else {
+                InstrumentationRegistry.getInstrumentation().runOnMainSync(() ->
+                        RootModeManager.get(context).useNormalMode());
+                assertFalse(rootState(context).rootSelected);
+            }
+            assertEquals(original, developerOptions(context));
+            Log.i("K60ModeProbe", "mode=" + mode + " before developer=" + original);
+            InstrumentationRegistry.getInstrumentation().runOnMainSync(() ->
+                    startTimedSession(context, watchdog));
+            awaitPosition(updates, FIRST_POSITION);
+            Location sample = awaitPosition(updates, FIRST_POSITION);
+            long until = SystemClock.elapsedRealtime() + 1500;
+            do {
+                assertTrue(LocationSimulationService.status(), LocationSimulationService.isRunning());
+                assertEquals(original, developerOptions(context));
+                assertEquals(originalMockOp, mockAppOp(context));
+                assertMockMarker(context, sample);
+                Log.i("K60ModeProbe", "mode=" + mode + " during developer=" + developerOptions(context)
+                        + " mock=" + LocationCompat.isMock(sample));
+                SystemClock.sleep(250);
+                Location next = updates.poll();
+                if (next != null) sample = next;
+            } while (SystemClock.elapsedRealtime() < until);
+            assertTrue(LocationSimulationService.isRunning());
+            assertEquals(original, developerOptions(context));
+        } finally {
+            try {
+                stopActiveSimulation(context);
+                long deadline = SystemClock.elapsedRealtime() + 45000;
+                while (SystemClock.elapsedRealtime() < deadline) {
+                    LocationSimulationService.State state = LocationSimulationService.state();
+                    if (state == LocationSimulationService.State.IDLE
+                            || state == LocationSimulationService.State.FAILED
+                            || state == LocationSimulationService.State.CLEANUP_FAILED) break;
+                    SystemClock.sleep(50);
+                }
+                assertNoMockUpdatesAfter(updates, awaitStopped(manager));
+            } finally {
+                watchdog.removeCallbacksAndMessages(null);
+                manager.removeUpdates(listener);
+                LocationSimulationService.State state = LocationSimulationService.state();
+                // 仅在服务清理已经结束后恢复模式，避免改变待清理会话的行为。
+                if (state == LocationSimulationService.State.IDLE || state == LocationSimulationService.State.FAILED) {
+                    restoreRootMode(context, initial);
+                }
+                logRootMode(context, mode + " final", rootState(context));
+                Log.i("K60ModeProbe", "mode=" + mode + " after developer=" + developerOptions(context)
+                        + " service=" + state + " mockAppOp=" + mockAppOp(context));
+                assertEquals(original, developerOptions(context));
+                assertEquals(originalMockOp, mockAppOp(context));
+            }
+        }
+    }
+
+    static RootModeManager.State rootState(Context context) {
+        AtomicReference<RootModeManager.State> result = new AtomicReference<>();
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() ->
+                result.set(RootModeManager.get(context).state().getValue()));
+        return result.get();
+    }
+
+    static void verifyRootAccess(Context context) {
+        if (rootState(context).isVerified()) return;
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() ->
+                RootModeManager.get(context).requestAccess());
+        long deadline = SystemClock.elapsedRealtime() + 25000;
+        RootModeManager.State result = rootState(context);
+        while (result.checking && SystemClock.elapsedRealtime() < deadline) {
+            SystemClock.sleep(50);
+            result = rootState(context);
+        }
+        assertTrue("Root verification failed: " + result.lastResult, result.isVerified());
+    }
+
+    static void restoreRootMode(Context context, RootModeManager.State original) {
+        LocationSimulationService.State service = LocationSimulationService.state();
+        assertTrue("Service cleanup must finish before restoring the selected mode",
+                service == LocationSimulationService.State.IDLE || service == LocationSimulationService.State.FAILED);
+        if (original.rootSelected || rootState(context).closeDeveloperOptions != original.closeDeveloperOptions) {
+            verifyRootAccess(context);
+            InstrumentationRegistry.getInstrumentation().runOnMainSync(() ->
+                    RootModeManager.get(context).setCloseDeveloperOptions(original.closeDeveloperOptions));
+        }
+        if (!original.rootSelected) {
+            InstrumentationRegistry.getInstrumentation().runOnMainSync(() ->
+                    RootModeManager.get(context).useNormalMode());
+        }
+        assertEquals(original.rootSelected, rootState(context).rootSelected);
+        assertEquals(original.closeDeveloperOptions, rootState(context).closeDeveloperOptions);
+        flushRootPreferences(context, original);
+    }
+
+    private static void flushRootPreferences(Context context, RootModeManager.State expected) {
+        SharedPreferences preferences = PreferenceManager.getDefaultSharedPreferences(context);
+        // 空提交等待模式 API 的 apply 写入完成，不自行修改或伪造授权状态。
+        assertTrue("Root preferences did not reach disk", preferences.edit().commit());
+        assertEquals(expected.rootSelected, preferences.getBoolean("setting_root_mode", false));
+        assertEquals(expected.closeDeveloperOptions,
+                preferences.getBoolean("setting_root_developer_options", true));
+    }
+
+    private static void logRootMode(Context context, String stage, RootModeManager.State state) {
+        SharedPreferences preferences = PreferenceManager.getDefaultSharedPreferences(context);
+        Log.i("K60ModeProbe", "stage=" + stage + " rootSelected=" + state.rootSelected
+                + " closeDeveloperOptions=" + state.closeDeveloperOptions
+                + " mockStatus=" + state.mockStatus
+                + " storedRoot=" + preferences.getBoolean("setting_root_mode", false)
+                + " storedClose=" + preferences.getBoolean("setting_root_developer_options", true));
+    }
+
+    static int mockAppOp(Context context) {
+        return context.getSystemService(AppOpsManager.class).checkOpNoThrow(
+                AppOpsManager.OPSTR_MOCK_LOCATION, Process.myUid(), context.getPackageName());
+    }
+
+    static String developerOptions(Context context) {
+        return Settings.Global.getString(context.getContentResolver(), Settings.Global.DEVELOPMENT_SETTINGS_ENABLED);
+    }
+
+    private static void startTimedSession(Context screen, Handler watchdog) {
+        startTimedSession(screen, watchdog, FIRST_POSITION, 5000);
+    }
+
+    static long startTimedSession(Context screen, Handler watchdog, Coordinate position, long timeoutMillis) {
+        assertTrue(LocationSimulationService.startPlace(screen, position));
+        long request = LocationSimulationService.requestId();
+        // 独立于测试线程的停止保护，仅处理本次测试启动的会话。
+        watchdog.postDelayed(() -> {
+            if (request == LocationSimulationService.requestId()
+                    && (LocationSimulationService.isRunning()
+                    || LocationSimulationService.state() == LocationSimulationService.State.STARTING)) {
+                LocationSimulationService.control(screen.getApplicationContext(), LocationSimulationService.ACTION_STOP, 0);
+            }
+        }, timeoutMillis);
+        return request;
+    }
+
+    static Context requireLocationTestDevice() {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
         assumeTrue("Grant precise location on the device used for this test",
                 context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED);
@@ -195,7 +473,7 @@ public class SimulationDeviceTest {
         return listener;
     }
 
-    private static void stopActiveSimulation(Context context) {
+    static void stopActiveSimulation(Context context) {
         InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
             LocationSimulationService.State state = LocationSimulationService.state();
             if (LocationSimulationService.isRunning() || state == LocationSimulationService.State.STARTING || state == LocationSimulationService.State.CLEANUP_FAILED) {
@@ -204,8 +482,9 @@ public class SimulationDeviceTest {
         });
     }
 
-    private static long awaitStopped(LocationManager manager) {
-        long deadline = SystemClock.elapsedRealtime() + 5000;
+    static long awaitStopped(LocationManager manager) {
+        // Root 系统设置命令本身最多等待 20 秒，允许停止流程完成恢复后再断言。
+        long deadline = SystemClock.elapsedRealtime() + 45000;
         LocationSimulationService.State state = LocationSimulationService.state();
         while (state != LocationSimulationService.State.IDLE && state != LocationSimulationService.State.CLEANUP_FAILED
                 && SystemClock.elapsedRealtime() < deadline) {
@@ -222,7 +501,7 @@ public class SimulationDeviceTest {
         return stoppedAt;
     }
 
-    private static void assertNoMockUpdatesAfter(BlockingQueue<Location> updates, long stoppedAt)
+    static void assertNoMockUpdatesAfter(BlockingQueue<Location> updates, long stoppedAt)
             throws InterruptedException {
         long deadline = SystemClock.elapsedRealtime() + 750;
         long remaining;
@@ -256,14 +535,22 @@ public class SimulationDeviceTest {
         while ((remaining = deadline - SystemClock.elapsedRealtime()) > 0) {
             Location position = updates.poll(remaining, TimeUnit.MILLISECONDS);
             if (position == null) break;
-            if (LocationCompat.isMock(position)
-                    && position.getLongitude() == expected.longitude && position.getLatitude() == expected.latitude) {
+            if (position.getLongitude() == expected.longitude && position.getLatitude() == expected.latitude) {
                 assertTrue(position.hasAltitude());
                 assertEquals(expected.altitude, position.getAltitude(), 0);
+                assertMockMarker(InstrumentationRegistry.getInstrumentation().getTargetContext(), position);
                 return position;
             }
         }
         fail("System GPS listener did not receive the exact mock position. " + LocationSimulationService.status());
         return null;
+    }
+
+    private static void assertMockMarker(Context context, Location location) {
+        RootModeManager.State mode = rootState(context);
+        boolean hidden = mode.isVerified() && mode.mockStatus == RootMockLocationClient.Status.ACTIVE;
+        assertEquals("Unexpected mock marker for rootSelected=" + mode.rootSelected
+                        + ", verified=" + mode.isVerified() + ", mockStatus=" + mode.mockStatus,
+                !hidden, LocationCompat.isMock(location));
     }
 }
