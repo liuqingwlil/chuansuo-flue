@@ -26,8 +26,8 @@ android {
         minSdkVersion 27
         //noinspection ExpiredTargetSdkVersion
         targetSdkVersion 32
-        versionCode 1133
-        versionName '1.0.1'
+        versionCode 1134
+        versionName '1.0.2'
         resValue 'string', 'app_name', '穿梭'
         ['MAPS_API_KEY', 'GITHUB_REPOSITORY'].each { key ->
             buildConfigField 'String', key, groovy.json.JsonOutput.toJson(configValue(key))
@@ -105,6 +105,9 @@ android {
 }
 
 dependencies {
+    // Hook API 由设备上的 LSPosed 提供，不打包进应用。
+    compileOnly 'de.robv.android.xposed:api:82'
+    testImplementation 'de.robv.android.xposed:api:82'
     implementation fileTree(include: ['*.jar'], dir: 'libs')
     // AppCompat 1.5.1 开始显式依赖于 Lifecycle 2.5.1 和 SavedState 1.2.0
     implementation 'androidx.lifecycle:lifecycle-viewmodel-ktx:2.5.1'

@@ -29,3 +29,7 @@
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
+
+# LSPosed 从 assets/xposed_init 反射加载入口。
+-keep class com.chuansuo.root.hook.MockLocationModule { public *; }
+-dontwarn de.robv.android.xposed.**

@@ -2,6 +2,34 @@
     xmlns:android="http://schemas.android.com/apk/res/android"
     app:iconSpaceReserved="false">
 
+    <PreferenceCategory app:title="@string/setting_group_mode" app:order="-10"
+        app:icon="@drawable/ic_lock_close" app:layout="@layout/secondary_preference_section"
+        app:iconSpaceReserved="false">
+        <SwitchPreferenceCompat app:key="setting_root_mode"
+            app:layout="@layout/secondary_preference_row" app:title="@string/root_mode_title"
+            app:persistent="false" app:iconSpaceReserved="false" />
+        <Preference app:key="setting_root_device"
+            app:layout="@layout/secondary_preference_row" app:title="@string/root_device_title"
+            app:iconSpaceReserved="false" />
+        <Preference app:key="setting_root_access"
+            app:layout="@layout/secondary_preference_row" app:title="@string/root_access_title"
+            app:iconSpaceReserved="false" app:isPreferenceVisible="false" />
+        <Preference app:key="setting_root_mock_status"
+            app:layout="@layout/secondary_preference_row" app:title="@string/root_marker_title"
+            app:iconSpaceReserved="false" app:isPreferenceVisible="false" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:key="setting_root_system" app:title="@string/root_system_title"
+        app:order="-9" app:icon="@drawable/ic_menu_dev" app:layout="@layout/secondary_preference_section"
+        app:isPreferenceVisible="false" app:iconSpaceReserved="false">
+        <SwitchPreferenceCompat app:key="setting_root_developer_options"
+            app:title="@string/root_developer_title" app:summary="@string/root_developer_summary"
+            app:layout="@layout/secondary_preference_row" app:iconSpaceReserved="false"
+            app:persistent="false" />
+        <Preference app:key="setting_root_mock_app" app:title="@string/root_mock_title"
+            app:layout="@layout/secondary_preference_row" app:iconSpaceReserved="false" />
+    </PreferenceCategory>
+
     <PreferenceCategory app:title="@string/setting_group_map"
         app:icon="@drawable/ic_map" app:layout="@layout/secondary_preference_section" app:iconSpaceReserved="false">
         <EditTextPreference app:layout="@layout/secondary_preference_row" app:key="setting_search_city" app:title="@string/setting_search_city"
