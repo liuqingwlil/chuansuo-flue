@@ -21,8 +21,4 @@ The debug build includes map Key replacement and diagnostic logging controls. Th
 
 Routes interpolate directly between nodes, not along road networks; GPX segment breaks are preserved and skipped without a connecting route. GPX timestamps are retained for export; playback uses configured speed.
 
-Day-to-day development takes place on `codex/develop`. For a release, merge into `main`, tag the release commit with the app version, and upload the signed APK to GitHub Releases.
-
-ChuanSuo is a modified version of [GoGoGo](https://github.com/ZCShou/GoGoGo) (© ZCShou), maintained by YH with changes to the interface, place search, favorites, and routes. This repository was established on 2026-11-23 and the source is released under [GNU GPL v3](LICENSE). Third-party components such as the Baidu Maps SDK are subject to their own license terms.
-
 See the [Chinese README](README.md), [feature guide](docs/FEATURES.md), and [implementation notes](docs/IMPLEMENTATION_PLAN.md).
