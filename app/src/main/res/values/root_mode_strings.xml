@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="setting_group_mode">运行模式</string>
+    <string name="root_mode_title">Root 模式</string>
+    <string name="root_normal">当前为普通模式，使用系统模拟定位</string>
+    <string name="root_enabled">Root 已验证，模拟定位标记隐藏已开启</string>
+    <string name="root_module_required">Root 已验证，需启用系统模块后才能模拟</string>
+    <string name="root_marker_title">模拟定位标记</string>
+    <string name="root_marker_active">隐藏已开启 · 仅处理穿梭发送的位置</string>
+    <string name="root_marker_unverified">本次启动尚未验证 Root，隐藏未开启</string>
+    <string name="root_marker_unavailable">系统模块未连接 · 点按查看启用方法</string>
+    <string name="root_marker_error">系统模块响应异常 · 请检查模块并重新验证 Root</string>
+    <string name="root_marker_disable_failed">系统尚未确认关闭隐藏，已暂停模拟 · 点按“模拟定位标记”重试</string>
+    <string name="root_module_description">由 Root 模式开关控制，隐藏穿梭模拟位置对外提供的模拟标记</string>
+    <string name="root_module_instructions">在 LSPosed 中启用“穿梭”模块，勾选“系统框架”（Android System），然后重启手机。更新模块代码后也需要重启。\n\n回到穿梭重新验证 Root 授权；显示“隐藏已开启”后再开始模拟。关闭 Root 模式会恢复后续位置的模拟标记。\n\n模块仅处理穿梭发送的位置，系统内部保留模拟来源以便停止时清理。此功能只控制 Android 位置对象的模拟标记。</string>
+    <string name="root_marker_required">隐藏模拟定位标记尚未就绪，请在设置中检查 LSPosed 模块并重新验证 Root</string>
+    <string-array name="root_module_scope"><item>android</item></string-array>
+    <string name="root_system_title">本机系统设置</string>
+    <string name="root_developer_title">模拟时关闭开发者选项</string>
+    <string name="root_developer_summary">停止模拟、关闭此开关或切回普通模式时，恢复原状态</string>
+    <string name="root_mock_title">模拟位置应用</string>
+    <string name="root_mock_selected">已选择穿梭 · 点按前往系统开发者选项</string>
+    <string name="root_mock_not_selected">未选择穿梭 · 点按前往系统开发者选项</string>
+    <string name="root_mock_unavailable">无法打开系统设置，请手动前往开发者选项</string>
+    <string name="root_selected_unverified">已保留 Root 模式选择，请先验证本次授权</string>
+    <string name="root_waiting">正在等待 Root 管理器响应…</string>
+    <string name="root_disabled">已切回普通模式。要撤销系统授权，请在 Root 管理器中操作。</string>
+    <string name="root_device_title">设备兼容性</string>
+    <string name="root_device_supported">Redmi K60 · Android 15 · ARM64，符合要求</string>
+    <string name="root_device_model">当前机型暂未适配，仅支持国行 Redmi K60 标准版</string>
+    <string name="root_device_android">当前系统暂未适配，仅支持 Android 15</string>
+    <string name="root_device_abi">当前系统未提供 ARM64 支持</string>
+    <string name="root_device_detail">%1$s\n\n设备型号　%2$s %3$s\n设备代号　%4$s\n系统版本　Android %5$s（API %6$d）\n处理器架构　%7$s\n\n设备检查仅核对机型、系统和架构。Root 授权需单独验证。</string>
+    <string name="root_request_title">开启 Root 模式？</string>
+    <string name="root_retry_title">重新验证 Root 授权？</string>
+    <string name="root_request_message">穿梭将向 Root 管理器申请权限并验证用户身份，同时连接内置 LSPosed 模块，隐藏穿梭模拟位置对外提供的模拟标记。首次使用须在 LSPosed 中启用穿梭并勾选“系统框架”，重启手机后生效。\n\n启用“模拟时关闭开发者选项”后，穿梭会在模拟期间临时关闭本机开发者选项，停止后恢复原状态。你可以在“本机系统设置”中关闭此功能。\n\n模拟位置应用由你在系统设置中选择，穿梭不会更改这项授权。</string>
+    <string name="root_request_action">申请并验证</string>
+    <string name="root_access_title">Root 授权</string>
+    <string name="root_cancel_title">取消授权检查</string>
+    <string name="root_cancel_detail">停止等待并使用普通模式</string>
+    <string name="root_unverified">本次启动尚未验证，点按检查授权</string>
+    <string name="root_granted">上次检查已通过，点按重新验证</string>
+    <string name="root_denied">未获得授权，请在 Root 管理器中允许穿梭后点按重试</string>
+    <string name="root_unavailable">无法使用 su，请检查 Root 管理器后点按重试</string>
+    <string name="root_timeout">等待授权超时，点按重新申请</string>
+    <string name="root_error">未能确认 Root 身份，点按重试</string>
+</resources>
