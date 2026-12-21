@@ -10,6 +10,9 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    groups:
+      codeql:
+        patterns: ["github/codeql-action/*"]
     ignore:
       - dependency-name: "*github-script*"
   # Updates for Gradle dependencies used in the app
@@ -17,6 +20,9 @@ updates:
     directory: "/"
     schedule:
       interval: "daily"
+    groups:
+      android-build:
+        patterns: ["gradle-wrapper", "com.android.tools.build:gradle"]
     ignore:
       - dependency-name: "com.squareup.okhttp3:okhttp"
         versions: ["4.x"]
