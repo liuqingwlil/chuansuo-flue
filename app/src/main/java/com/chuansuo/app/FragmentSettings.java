@@ -128,6 +128,7 @@ public class FragmentSettings extends PreferenceFragmentCompat {
         super.onViewCreated(view, savedInstanceState);
         setDivider(new ColorDrawable(requireContext().getColor(R.color.ui_line)));
         setDividerHeight(1);
+        RootModePreferences.bind(this);
         getListView().setClipToPadding(false);
         float density = requireContext().getResources().getDisplayMetrics().density;
         getListView().setPadding(0, 0, 0, Math.round(20 * density));

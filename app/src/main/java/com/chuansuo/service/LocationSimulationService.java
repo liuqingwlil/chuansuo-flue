@@ -24,7 +24,9 @@ import android.os.SystemClock;
 import android.provider.Settings;
 import android.widget.Toast;
 
+import androidx.annotation.MainThread;
 import androidx.core.app.NotificationCompat;
+import androidx.lifecycle.Observer;
 
 import com.chuansuo.app.LibraryActivity;
 import com.chuansuo.app.MainActivity;
@@ -33,13 +35,17 @@ import com.chuansuo.database.LibraryRepository;
 import com.chuansuo.joystick.JoyStick;
 import com.chuansuo.model.Coordinate;
 import com.chuansuo.model.LibraryItem;
+import com.chuansuo.root.DeveloperOptionsSession;
+import com.chuansuo.root.RootModeManager;
 import com.chuansuo.simulation.RoutePlayer;
 import com.chuansuo.simulation.SimulationEngine;
 import com.chuansuo.utils.AppUtils;
 import com.elvishew.xlog.XLog;
 
+import java.io.IOException;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongConsumer;
 
 /**
  * 管理模拟定位会话、位置发布和停止后的测试定位源清理。
@@ -61,12 +67,32 @@ public class LocationSimulationService extends Service {
         final State state;
         final Coordinate position;
         final String detail;
+        final RoutePlayback route;
 
         Status(long requestId, State state, Coordinate position, String detail) {
+            this(requestId, state, position, detail, null);
+        }
+
+        Status(long requestId, State state, Coordinate position, String detail, RoutePlayback route) {
             this.requestId = requestId;
             this.state = state;
             this.position = position;
             this.detail = detail;
+            this.route = route;
+        }
+    }
+
+    public static final class RoutePlayback {
+        public final long requestId;
+        public final Coordinate position;
+        public final RoutePlayer.Playback playback;
+        private final float speed;
+
+        private RoutePlayback(long requestId, SimulationEngine.Sample sample) {
+            this.requestId = requestId;
+            position = sample.position;
+            playback = sample.route;
+            speed = sample.speed;
         }
     }
 
@@ -87,6 +113,10 @@ public class LocationSimulationService extends Service {
     private static final long UPDATE_INTERVAL_MILLIS = 100;
     private static final String MOCK_PERMISSION_FAILURE =
             "模拟定位权限不可用，请在开发者选项中选择穿梭并检查定位权限";
+    private static final String ROOT_RESTORE_FAILURE =
+            "开发者选项原状态恢复失败，请检查 Root 授权后重试停止";
+    private static final String ROOT_PREPARE_FAILURE =
+            "无法切换开发者选项状态，请检查 Root 授权后重试";
     // 模拟位置使用固定的水平精度，单位为米。该值由服务生成。
     private static final float SIMULATED_HORIZONTAL_ACCURACY_METERS = 5f;
 
@@ -96,6 +126,7 @@ public class LocationSimulationService extends Service {
     private static volatile LocationSimulationService active;
     // 服务在同一进程中重建时仍需记住上次未清理的定位源。
     private static LocationPublisher<Frame> publisher;
+    private static DeveloperOptionsSession developerOptions;
 
     // 服务实例共用一个工作队列，确保上一次的清理先于下一次注册执行。
     private static final class LocationWorker {
@@ -111,7 +142,7 @@ public class LocationSimulationService extends Service {
     private final SimulationEngine engine = new SimulationEngine();
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final SimulationBinder binder = new SimulationBinder();
-    private final Runnable nextFrame = this::publishNextFrame;
+    private final Runnable nextFrame = () -> publishFrame(null);
     private NotificationManager notificationManager;
     private JoyStick joystick;
     private boolean foreground;
@@ -120,6 +151,65 @@ public class LocationSimulationService extends Service {
     private long publishingRequestId;
     private long lastNotification;
     private volatile String routeName = "";
+    private RootModeManager rootModes;
+    private volatile boolean closeDeveloperOptions;
+    private final Observer<RootModeManager.State> rootModeObserver = this::onRootModeChanged;
+
+    /** 主界面或服务首次创建时，恢复上次进程中断前保存的状态。 */
+    @MainThread
+    public static void recoverDeveloperOptions(Context context) {
+        if (developerOptions != null) return;
+        developerOptions = new DeveloperOptionsSession(context.getApplicationContext());
+        LocationWorker.handler.post(() -> {
+            if (restoreDeveloperOptions()) return;
+            cleanupResultHandler.post(() -> {
+                // 若已有启动请求，由它在同一队列里重试恢复并报告结果。
+                if (active == null && (state() == State.IDLE || state() == State.FAILED)) {
+                    published = new Status(requestId(), State.CLEANUP_FAILED, null, ROOT_RESTORE_FAILURE);
+                }
+            });
+        });
+    }
+
+    private static boolean restoreDeveloperOptions() {
+        try {
+            developerOptions.restore();
+            return true;
+        } catch (IOException | RuntimeException failure) {
+            XLog.w("Developer options restore failed: " + failure.getClass().getSimpleName());
+            return false;
+        }
+    }
+
+    private void onRootModeChanged(RootModeManager.State state) {
+        // 重新验证期间保持当前会话，等授权结果返回再应用变更。
+        if (state.checking) return;
+        if (state.needsMockCleanup() && isCurrent(serviceRequestId)) {
+            endSession(serviceRequestId, State.FAILED, getString(R.string.root_marker_disable_failed));
+        }
+        if (state.isVerified() && !state.isMockMarkerHidden() && isCurrent(serviceRequestId)) {
+            endSession(serviceRequestId, State.FAILED, getString(R.string.root_marker_required));
+        }
+        boolean close = state.isVerified() && state.closeDeveloperOptions;
+        if (closeDeveloperOptions == close) return;
+        closeDeveloperOptions = close;
+        long request = serviceRequestId;
+        if (!isCurrent(request)) return;
+        // 与启动、停止共用队列。用户连续切换时，只应用当前会话最后的选择。
+        LocationWorker.handler.post(() -> {
+            if (!isCurrent(request) || close != closeDeveloperOptions) return;
+            try {
+                developerOptions.prepare(close);
+            } catch (IOException | RuntimeException failure) {
+                XLog.w("Developer options change failed: " + failure.getClass().getSimpleName());
+                ui.post(() -> {
+                    if (close == closeDeveloperOptions) {
+                        endSession(request, State.FAILED, close ? ROOT_PREPARE_FAILURE : ROOT_RESTORE_FAILURE);
+                    }
+                });
+            }
+        });
+    }
 
     private static final class Frame {
         final SimulationEngine.Sample sample;
@@ -163,9 +253,20 @@ public class LocationSimulationService extends Service {
         return route != null && route.state() == RoutePlayer.State.FINISHED;
     }
 
-    public static Double activeRouteProgress() {
-        RoutePlayer route = activeRoute();
-        return route == null ? null : route.progress();
+    public static RoutePlayback routePlayback() {
+        return published.route;
+    }
+
+    public static void seekRouteProgress(long request, double progress) {
+        LocationSimulationService service = active;
+        if (service != null && Double.isFinite(progress) && progress >= 0 && progress <= 1) {
+            service.seekRoute(request, now -> service.engine.seekRouteProgress(progress, now));
+        }
+    }
+
+    public static void seekRouteNode(long request, int index) {
+        LocationSimulationService service = active;
+        if (service != null) service.seekRoute(request, now -> service.engine.seekRouteNode(index, now));
     }
 
     public static Coordinate currentPosition() {
@@ -181,7 +282,7 @@ public class LocationSimulationService extends Service {
         Status current = published;
         switch (current.state) {
             case STARTING: return "模拟定位正在启动";
-            case STOPPING: return "正在停止模拟定位并清理测试定位源";
+            case STOPPING: return "正在停止模拟定位并恢复会话状态";
             case CLEANUP_FAILED:
             case FAILED: return current.detail;
             case IDLE: return "模拟服务未启动";
@@ -189,18 +290,17 @@ public class LocationSimulationService extends Service {
         }
         LocationSimulationService service = active;
         if (service == null) return "模拟服务未启动";
-        RoutePlayer player = service.engine.route();
+        RoutePlayback route = current.route;
         String message;
-        if (player == null) {
+        if (route == null) {
             message = service.engine.mode() == SimulationEngine.Mode.JOYSTICK
                     ? "摇杆移动运行中" : "固定位置模拟运行中";
         } else {
-            RoutePlayer.State state = player.state();
+            RoutePlayer.State state = route.playback.state;
             String phase = state == RoutePlayer.State.RUNNING ? "移动中"
                     : state == RoutePlayer.State.PAUSED ? "已暂停" : "已到达终点";
             message = String.format(Locale.CHINA, "%s · %s · %.1f%% · %.1f 米/秒",
-                    service.routeName, phase, player.progress() * 100,
-                    state == RoutePlayer.State.RUNNING ? player.speed() : 0);
+                    service.routeName, phase, route.playback.progress * 100, route.speed);
         }
         return current.state == State.DEGRADED ? message + " · " + current.detail : message;
     }
@@ -293,6 +393,9 @@ public class LocationSimulationService extends Service {
             publisher = new LocationPublisher<>(new AndroidLocationBackend(getApplicationContext()));
         }
         active = this;
+        recoverDeveloperOptions(this);
+        rootModes = RootModeManager.get(this);
+        rootModes.state().observeForever(rootModeObserver);
     }
 
     @Override
@@ -331,6 +434,19 @@ public class LocationSimulationService extends Service {
             return;
         }
         if (joystick != null) joystick.stopMovement();
+        RootModeManager.State mode = rootModes.state().getValue();
+        if (mode.needsMockCleanup()) {
+            endSession(request, State.FAILED, getString(R.string.root_marker_disable_failed));
+            return;
+        }
+        if (mode.rootSelected && !mode.isVerified()) {
+            endSession(request, State.FAILED, "请先在设置中验证 Root 授权，再开始模拟定位");
+            return;
+        }
+        if (mode.rootSelected && !mode.isMockMarkerHidden()) {
+            endSession(request, State.FAILED, getString(R.string.root_marker_required));
+            return;
+        }
         LocationWorker.handler.post(() -> applyStart(intent, request));
     }
 
@@ -350,9 +466,14 @@ public class LocationSimulationService extends Service {
                 engine.setPosition(new Coordinate(intent.getDoubleExtra(EXTRA_LONGITUDE, Double.NaN),
                         intent.getDoubleExtra(EXTRA_LATITUDE, Double.NaN), intent.getDoubleExtra(EXTRA_ALTITUDE, Double.NaN)));
             }
+            developerOptions.prepare(closeDeveloperOptions);
+            if (!isCurrent(request)) return;
             publisher.prepare(() -> isCurrent(request));
             publishingRequestId = request;
-            publishNextFrame();
+            publishFrame(null);
+        } catch (IOException e) {
+            XLog.w("Developer options preparation failed: " + e.getClass().getSimpleName());
+            failSession(request, ROOT_PREPARE_FAILURE);
         } catch (IllegalArgumentException e) {
             ui.post(() -> endSession(request, State.FAILED, e.getMessage()));
         } catch (RuntimeException e) {
@@ -387,7 +508,15 @@ public class LocationSimulationService extends Service {
                 && (status.state == State.STARTING || status.state.isRunning());
     }
 
-    private void publishNextFrame() {
+    private void seekRoute(long request, LongConsumer seek) {
+        LocationWorker.handler.post(() -> {
+            if (!isCurrent(request) || publishingRequestId != request || engine.route() == null) return;
+            LocationWorker.handler.removeCallbacks(nextFrame);
+            publishFrame(seek);
+        });
+    }
+
+    private void publishFrame(LongConsumer seek) {
         long request = publishingRequestId;
         if (!isCurrent(request)) return;
         Frame frame;
@@ -402,8 +531,9 @@ public class LocationSimulationService extends Service {
                 return;
             }
             long elapsedNanos = SystemClock.elapsedRealtimeNanos();
-            frame = new Frame(engine.sample(elapsedNanos / 1_000_000L),
-                    System.currentTimeMillis(), elapsedNanos);
+            long elapsedMillis = elapsedNanos / 1_000_000L;
+            if (seek != null) seek.accept(elapsedMillis);
+            frame = new Frame(engine.sample(elapsedMillis), System.currentTimeMillis(), elapsedNanos);
             result = publisher.send(frame, () -> isCurrent(request));
             if (!isCurrent(request)) return;
             // 发布期间模拟定位授权若被撤销，Android 可能丢弃该次更新。
@@ -420,7 +550,7 @@ public class LocationSimulationService extends Service {
             failSession(request, "发送模拟位置失败，请重试");
             return;
         }
-        ui.post(() -> acceptFrame(request, frame.sample.position, result));
+        ui.post(() -> acceptFrame(request, frame.sample, result));
         LocationWorker.handler.postDelayed(nextFrame, UPDATE_INTERVAL_MILLIS);
     }
 
@@ -433,13 +563,15 @@ public class LocationSimulationService extends Service {
         ui.post(() -> endSession(request, State.FAILED, reason));
     }
 
-    private void acceptFrame(long request, Coordinate position, LocationPublisher.Result result) {
+    private void acceptFrame(long request, SimulationEngine.Sample sample, LocationPublisher.Result result) {
         if (!isCurrent(request)) return;
         Status previous = published;
         State state = result.gps && result.network ? State.RUNNING : State.DEGRADED;
         String detail = state == State.RUNNING ? ""
                 : result.gps ? "仅 GPS 模拟可用" : "仅网络定位模拟可用";
-        published = new Status(request, state, position, detail);
+        Coordinate position = sample.position;
+        RoutePlayback route = sample.route == null ? null : new RoutePlayback(request, sample);
+        published = new Status(request, state, position, detail, route);
         if (previous.state == State.STARTING) {
             if (!firstOverlayShown && Settings.canDrawOverlays(this)) {
                 firstOverlayShown = true;
@@ -472,16 +604,21 @@ public class LocationSimulationService extends Service {
         LocationWorker.handler.removeCallbacks(nextFrame);
         LocationWorker.handler.post(() -> {
             boolean removed = publisher.close();
-            cleanupResultHandler.post(() -> finishCleanup(request, finalState, detail, removed));
+            boolean restored = restoreDeveloperOptions();
+            cleanupResultHandler.post(() -> finishCleanup(request, finalState, detail, removed, restored));
         });
     }
 
-    private void finishCleanup(long request, State finalState, String detail, boolean removed) {
+    private void finishCleanup(long request, State finalState, String detail, boolean removed, boolean restored) {
         if (request != requestId() || state() != State.STOPPING) return;
-        if (!removed) {
-            String message = AppUtils.isAllowMockLocation(this)
-                    ? "停止失败，测试定位源清理未完成，请重试停止"
-                    : "停止失败，请恢复穿梭的模拟定位授权后重试停止";
+        if (!removed || !restored) {
+            String message = restored ? "" : ROOT_RESTORE_FAILURE;
+            if (!removed) {
+                String providerFailure = AppUtils.isAllowMockLocation(this)
+                        ? "测试定位源清理未完成，请重试停止"
+                        : "请恢复穿梭的模拟定位授权后重试停止";
+                message = message.isEmpty() ? "停止失败，" + providerFailure : message + "；" + providerFailure;
+            }
             published = new Status(request, State.CLEANUP_FAILED, null, message);
             if (active == this && foreground) updateNotification();
             Toast.makeText(this, message, Toast.LENGTH_LONG).show();
@@ -500,6 +637,7 @@ public class LocationSimulationService extends Service {
 
     @Override
     public void onDestroy() {
+        if (rootModes != null) rootModes.state().removeObserver(rootModeObserver);
         if (active == this) {
             if (serviceRequestId == requestId() && (state() == State.STARTING || isRunning())) {
                 beginCleanup(requestId(), State.FAILED, "模拟定位服务已中断，请重新启动");

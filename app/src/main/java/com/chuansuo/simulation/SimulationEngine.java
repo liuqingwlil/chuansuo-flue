@@ -11,12 +11,15 @@ public final class SimulationEngine {
         public final float speed;
         public final float bearing;
         public final long elapsedRealtimeMillis;
+        public final RoutePlayer.Playback route;
 
-        private Sample(Coordinate position, float speed, float bearing, long elapsedRealtimeMillis) {
+        private Sample(Coordinate position, float speed, float bearing, long elapsedRealtimeMillis,
+                       RoutePlayer.Playback route) {
             this.position = position;
             this.speed = speed;
             this.bearing = bearing;
             this.elapsedRealtimeMillis = elapsedRealtimeMillis;
+            this.route = route;
         }
     }
 
@@ -42,7 +45,8 @@ public final class SimulationEngine {
 
     public synchronized Sample sample(long now) {
         advance(now);
-        return new Sample(position, speed(), (float) bearing % 360, lastMillis);
+        return new Sample(position, speed(), (float) bearing % 360, lastMillis,
+                player == null ? null : player.playback());
     }
 
     public synchronized Coordinate tick(long now) {
@@ -99,6 +103,14 @@ public final class SimulationEngine {
         if (player == null) return;
         player.setSpeed(value, Math.max(lastMillis, now));
         advance(now);
+    }
+
+    public synchronized void seekRouteProgress(double progress, long now) {
+        if (player != null) player.seekProgress(progress, Math.max(lastMillis, now));
+    }
+
+    public synchronized void seekRouteNode(int index, long now) {
+        if (player != null) player.seekNode(index, Math.max(lastMillis, now));
     }
 
     public synchronized void stopRoute() {
