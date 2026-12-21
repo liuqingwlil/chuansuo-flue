@@ -111,7 +111,7 @@ jobs:
           name: ChuanSuo-release
           path: release-artifacts
       - name: Publish tagged release
-        uses: softprops/action-gh-release@72f2c25fcb47643c292f7107632f7a47c1df5cd8 # v2.3.2
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           tag_name: ${{ github.ref_name }}
           generate_release_notes: true
