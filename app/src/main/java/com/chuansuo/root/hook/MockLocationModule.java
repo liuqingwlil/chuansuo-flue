@@ -4,8 +4,11 @@ import android.content.Context;
 import android.location.Location;
 import android.location.LocationManager;
 import android.os.Binder;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Parcel;
+
+import androidx.annotation.RequiresApi;
 
 import com.chuansuo.root.MockLocationProtocol;
 import com.chuansuo.root.RootCompatibility;
@@ -25,7 +28,8 @@ public final class MockLocationModule implements IXposedHookLoadPackage {
     private static boolean installed;
 
     @Override public void handleLoadPackage(XC_LoadPackage.LoadPackageParam load) {
-        if (!"android".equals(load.packageName)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S
+                || !"android".equals(load.packageName)
                 || !("android".equals(load.processName) || "system_server".equals(load.processName))
                 || RootCompatibility.current() != RootCompatibility.SUPPORTED) return;
         synchronized (MockLocationModule.class) {
@@ -34,6 +38,7 @@ public final class MockLocationModule implements IXposedHookLoadPackage {
         }
     }
 
+    @RequiresApi(Build.VERSION_CODES.S)
     private static void install(ClassLoader loader) {
         List<XC_MethodHook.Unhook> hooks = new ArrayList<>();
         MockLocationSessions sessions = new MockLocationSessions();

@@ -1,14 +1,18 @@
 package com.chuansuo.root.hook;
 
 import android.location.Location;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
 import android.os.RemoteException;
+
+import androidx.annotation.RequiresApi;
 
 import java.util.HashMap;
 import java.util.Map;
 
 /** 系统进程内的短期会话。仅分发副本去标记，系统缓存保留 mock 位用于正常清理。 */
+@RequiresApi(Build.VERSION_CODES.S)
 final class MockLocationSessions {
     private static final String SOURCE = "com.chuansuo.root.internal_source";
     private static final String UID = "uid";

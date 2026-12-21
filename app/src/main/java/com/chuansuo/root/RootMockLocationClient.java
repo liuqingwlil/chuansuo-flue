@@ -6,6 +6,8 @@ import android.location.LocationManager;
 import android.os.Binder;
 import android.os.Bundle;
 
+import androidx.core.location.LocationCompat;
+
 /** 通过系统定位服务与内置模块握手；不把 su 授权等同于模块已生效。 */
 public final class RootMockLocationClient {
     public enum Status { INACTIVE, ACTIVE, UNAVAILABLE, ERROR, DISABLE_FAILED }
@@ -63,7 +65,7 @@ public final class RootMockLocationClient {
                     || request.getBoolean(MockLocationProtocol.ENABLED) != enabled) return Status.ERROR;
             Location probe = request.getParcelable(MockLocationProtocol.PROBE);
             if (probe == null || !MockLocationProtocol.PROBE_PROVIDER.equals(probe.getProvider())
-                    || probe.isMock() == enabled) return Status.ERROR;
+                    || LocationCompat.isMock(probe) == enabled) return Status.ERROR;
             return enabled ? Status.ACTIVE : Status.INACTIVE;
         } catch (RuntimeException failure) {
             return Status.ERROR;
